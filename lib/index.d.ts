@@ -16,7 +16,7 @@ declare namespace StaleSkips {
     allowUntracked?: number | string | string[];
     /** Fail the run when any issue lookup did not produce a status. Default false. */
     failOnLookupError?: boolean;
-    /** Accept only keys with these prefixes, such as ['PROJ', 'ENG']. */
+    /** Accept only keys with these prefixes, such as ['PROJ', 'ENG']. Strongly recommended. */
     projects?: string[];
     /** More prefixes that are never issue keys (ISO, UTF, SHA and others are built in). */
     ignorePrefixes?: string[];
@@ -24,7 +24,10 @@ declare namespace StaleSkips {
     linearTeams?: string[];
     /** Key prefixes that belong to Jira. */
     jiraProjects?: string[];
-    /** The repository a bare #123 or GH-123 points at. Default $GITHUB_REPOSITORY. */
+    /**
+     * The repository a bare #123 or GH-123 points at. Default $GITHUB_REPOSITORY.
+     * Set explicitly, a bare #123 is read without a context word such as "see #123".
+     */
     githubRepo?: string;
     /** Status names that count as resolved, replacing each provider's own notion. */
     doneStatuses?: string[] | Partial<Record<ProviderName, string[]>>;
@@ -121,7 +124,11 @@ declare class StaleSkipsReporter implements Reporter {
   static StaleSkipsReporter: typeof StaleSkipsReporter;
   static default: typeof StaleSkipsReporter;
   /** Find issue references in text. */
-  static extractRefs(text: string, options?: { projects?: string[]; ignorePrefixes?: string[]; githubRepo?: string; githubHost?: string }): StaleSkips.IssueRef[];
+  static extractRefs(
+    text: string,
+    options?: { projects?: string[]; ignorePrefixes?: string[]; githubRepo?: string; githubRepoFromEnv?: string; githubHost?: string },
+    context?: { comment?: boolean },
+  ): StaleSkips.IssueRef[];
   /** Check options and fill in defaults. */
   static resolveOptions(options?: StaleSkips.Options, env?: Record<string, string | undefined>): unknown;
   /** Find test files under paths and globs. */

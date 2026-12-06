@@ -46,5 +46,5 @@ test('regex and strings that look like calls', async () => {
 });
 
 test.beforeEach(async ({}, testInfo) => {
-  test.skip(testInfo.project.name === 'mobile', 'mobile layout, #34');
+  test.skip(testInfo.project.name === 'mobile', 'mobile layout, see #34');
 });

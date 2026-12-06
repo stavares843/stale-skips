@@ -32,7 +32,7 @@ test('Playwright: title forms, details, runtime and describe-level modifiers, co
     { line: 28, kind: 'skip', title: 'fixture condition (every test)', reason: 'firefox: PROJ-6', refs: ['key:PROJ-6'], conditional: true, loadTime: false },
     { line: 32, kind: 'fixme', title: 'broken suite', reason: undefined, refs: [], conditional: false, loadTime: true },
     { line: 37, kind: 'fail', title: 'known failure', reason: undefined, refs: ['key:PROJ-7'], conditional: false, loadTime: true },
-    { line: 49, kind: 'skip', title: '(every test in the file)', reason: 'mobile layout, #34', refs: ['github:?#34'], conditional: true, loadTime: false },
+    { line: 49, kind: 'skip', title: '(every test in the file)', reason: 'mobile layout, see #34', refs: ['github:?#34'], conditional: true, loadTime: false },
   ]);
 });
 

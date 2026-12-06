@@ -182,7 +182,7 @@ below.
 It appends the markdown report to the job summary and sets `stale`,
 `untracked`, `unknown` and `blocked` as step outputs. `github-token` defaults
 to the workflow token, which is enough for issues in the same repository, and
-`GITHUB_REPOSITORY` gives a bare `#123` its repository.
+`GITHUB_REPOSITORY` gives `see #123` its repository.
 
 ## Naming the issue
 
@@ -221,15 +221,36 @@ Supported forms:
 | Linear URL | `https://linear.app/example/issue/ENG-42/fix-login` | Linear |
 | GitHub issue or pull request URL | `https://github.com/example/repo/issues/7` | GitHub |
 | GitHub reference | `example/repo#7` | GitHub |
-| Short GitHub reference | `#7` or `GH-7` | GitHub, in `githubRepo` or `$GITHUB_REPOSITORY` |
+| Short GitHub reference | `see #7`, `fixes #7` or `GH-7` | GitHub, in `githubRepo` or `$GITHUB_REPOSITORY` |
+
+**A bare `#7`** is a GitHub issue only when a word in front of it says so:
+`issue #7`, `fixes #7`, `closes #7`, `blocked by #7`, `see #7` or `gh #7`
+(and their plurals and past tenses). Without one, `step #1`, `shard #2` and
+colours such as `#333` would all become issues. Passing `githubRepo`
+explicitly turns bare numbers on everywhere; `$GITHUB_REPOSITORY` alone only
+supplies the repository. `#0` and numbers with a leading zero (`#007`,
+`#000000`) are never issues, and a comment never gives a bare number: write
+`owner/repo#7` or the URL there.
 
 Things that look like keys and are not are ignored: `ISO-8601`, `UTF-8`,
 `UTF-16`, `SHA-256`, `MD-5`, `RFC-7231`, `CVE-2024-12345`, `ES-2015`,
 `IEEE-754`, `HTTP-2`, `Q3-2025`, `COVID-19` and similar, dates such as
 `2024-01-15`, lowercase words, and parts of longer tokens (`ABC-2024-01-15`,
-`build/PROJ-9`). `projects: ['PROJ', 'ENG']` turns matching into an
-allow-list, which is the reliable fix for any remaining false positive, and
-`ignorePrefixes` adds prefixes to the built-in list.
+`build/PROJ-9`). Browser, platform and test-kind names are ignored too, since
+`WEBKIT-2` or `IOS-17` in a skip reason is a target, not a ticket: `IE`, `IOS`,
+`E2E`, `K8S`, `WEBKIT`, `CHROME`, `FIREFOX`, `SAFARI`, `EDGE`, `ANDROID`,
+`WIN`, `MACOS`, `ARM`, `X86`, `NODE`, `CSS`, `HTML`, `JS`, `TS`.
+
+Some of those can be real project keys: a mobile team called `IOS` or
+`ANDROID`, a browser team called `EDGE` or `CHROME`, a platform team called
+`K8S`, or a `SOC` or `PCI` compliance project. Keys with a prefix on the built-in list are ignored unless the prefix
+is listed in `projects`. The full list is `NOT_PROJECTS` in `lib/keys.js`.
+
+**Setting `projects` is strongly recommended.** `projects: ['PROJ', 'ENG']`
+turns matching into an allow-list: only those prefixes are read, including
+ones on the built-in list. It is the reliable fix for any false positive, and
+it stops a stray `ABC-12` in prose from becoming an UNKNOWN lookup.
+`ignorePrefixes` adds prefixes to the built-in list instead.
 
 ## Providers
 
@@ -281,10 +302,10 @@ The reporter takes these as its options; the CLI takes the same as flags.
 | `failOn` | `[]` | fail the run on any of `'stale'`, `'untracked'`, `'unknown'` |
 | `allowUntracked` | none | a number of untracked skips to allow, or file globs whose untracked skips do not count |
 | `failOnLookupError` | `false` | fail when any issue lookup did not return a status |
-| `projects` | all | accept only keys with these prefixes |
+| `projects` | all | accept only keys with these prefixes; strongly recommended |
 | `ignorePrefixes` | none | more prefixes that are never keys |
 | `linearTeams`, `jiraProjects` | none | route key prefixes to a provider |
-| `githubRepo` | `$GITHUB_REPOSITORY` | the repository of a bare `#123` |
+| `githubRepo` | `$GITHUB_REPOSITORY` | the repository of a bare `#123`; set explicitly, it also reads `#123` without a context word |
 | `doneStatuses` | per provider | status names that count as resolved |
 | `jiraApiVersion` | `2` | `2` or `3` |
 | `annotationTypes` | `issue`, `jira`, `blocked-by`, `linear`, `github` | annotation types that name an issue |
@@ -347,8 +368,9 @@ UNKNOWN and the summary says why.
 - **Titles can mislead.** When nothing else names an issue, a key in the title
   is taken as the blocker. If your titles name the ticket a test covers, give
   the skip a reason or an annotation, which takes precedence.
-- **Bare `#123`** needs a repository: `githubRepo`, `$GITHUB_REPOSITORY`, or
-  write `owner/repo#123`.
+- **Bare `#123`** needs a context word (`see #123`) or an explicit
+  `githubRepo`, and a repository: `githubRepo`, `$GITHUB_REPOSITORY`, or write
+  `owner/repo#123`.
 - **One status per issue.** A test blocked by several issues is STALE only
   when all are resolved. Whether a resolved issue has actually been deployed
   where your tests run is not something any tracker reports reliably; use
