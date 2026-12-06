@@ -93,6 +93,21 @@ test('the tokenizer survives JSX apostrophes, division and unterminated input', 
   assert.ok(tokenize('a /= 2; /re/g.test(x)').tokens.some((t) => t.type === 'regex'));
 });
 
+test('a lone apostrophe ends at its line and does not swallow a skip on a later line', () => {
+  // Outside parsed JSX (a .ts file, or a stray apostrophe anywhere) the
+  // tokenizer meets the quote itself. A quote cannot span lines, so it
+  // must not pair with the next quote further down and eat the skip.
+  const later = "\ntest.skip(true, 'PROJ-12');\nconst z = 'ok';";
+  for (const [src, file] of [
+    ["const el = <p>Don't</p>;" + later, 'x.spec.ts'],
+    ["foo(it's);" + later, 'x.spec.js'],
+    ["foo(it's);" + later, 'x.spec.tsx'],
+  ]) {
+    const entries = scanSource(src, file, config);
+    assert.deepEqual(entries.map((e) => [e.line, e.rawRefs.map(refId)]), [[2, ['key:PROJ-12']]], `${file}: ${src.split('\n')[0]}`);
+  }
+});
+
 test('one-line if, condition false, string concatenation and a reason-only call', () => {
   const src = [
     "test('a', async () => {",
