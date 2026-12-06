@@ -217,3 +217,24 @@ test('a provider hint survives deduplication by id', () => {
   const src = "test('a', { annotation: { type: 'linear', description: 'ENG-2' } }, async () => {\n  test.skip(true, 'ENG-2');\n});";
   assert.deepEqual(scanSource(src, 'x.spec.js', config)[0].rawRefs, [{ provider: undefined, key: 'ENG-2', hint: 'linear' }]);
 });
+
+test('each provider has its own breaker: GitHub tripping does not stop Jira or Linear', async (t) => {
+  const gh = await startMock(() => ({ status: 503, json: {} }));
+  // Jira and Linear answer slowly, so their later waves start after GitHub
+  // has already tripped. With one breaker shared across providers those
+  // waves would not be sent.
+  const jira = await startMock(() => ({ status: 200, delay: 150, json: { fields: { summary: 's', status: { name: 'Open', statusCategory: { key: 'new' } } } } }));
+  const lin = await startMock(() => ({ status: 200, delay: 150, json: { data: { issue: { identifier: 'ENG-1', title: 't', url: 'https://linear.app/x/issue/ENG-1', state: { name: 'Todo', type: 'unstarted' } } } } }));
+  t.after(() => Promise.all([gh.close(), jira.close(), lin.close()]));
+  const providers = createProviders({ ...ghEnv(gh.url), ...jiraEnv(jira.url), ...linEnv(lin.url) });
+  const results = await lookupAll([...ghRefs(8), ...jiraRefs(8), ...linRefs(8)], { providers });
+
+  assert.ok(gh.requests.length <= 4, `GitHub sent ${gh.requests.length}`);
+  assert.ok(ghRefs(8).some((r) => results.get(`github:${r.repo}#${r.number}`).error.kind === 'not_sent'), 'GitHub tripped');
+  assert.equal(jira.requests.length, 8, 'every Jira lookup was sent');
+  assert.equal(lin.requests.length, 8, 'every Linear lookup was sent');
+  for (const r of [...jiraRefs(8), ...linRefs(8)]) {
+    const rec = results.get(`${r.provider}:${r.key}`);
+    assert.equal(rec.found, true, `${rec.id}: ${rec.error && rec.error.message}`);
+  }
+});
