@@ -80,7 +80,7 @@ test('failOn stale makes the run fail', async (t) => {
 
 test('list mode: tests without results, deduplicated across projects', async (t) => {
   const { jira } = await setup(t);
-  const reporter = new Reporter({ cacheTtl: 0, outputDir: false, scanInListMode: false });
+  const reporter = new Reporter({ cacheTtl: 0, outputDir: false, scanSources: false });
   const a = { title: 'a', annotations: [{ type: 'skip', description: 'PROJ-2' }] };
   await runReporter(reporter, [makeTest({ ...a, project: 'chromium' }), makeTest({ ...a, project: 'firefox' })]);
   assert.equal(reporter.report.mode, 'list');
