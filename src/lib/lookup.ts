@@ -10,7 +10,7 @@ import type { Provider, ProviderOptions, RawIssue } from './provider';
 import type { DoneStatusSets, Env, Issue, IssueRef, ProviderName } from './types';
 import { errorMessage } from './errors';
 
-const PROVIDERS: Record<ProviderName, { create(env: Env, options?: ProviderOptions): Provider }> = { jira, linear, github };
+const PROVIDER_FACTORIES: Record<ProviderName, { create(env: Env, options?: ProviderOptions): Provider }> = { jira, linear, github };
 const CONCURRENCY = 4;
 
 export type Providers = Record<ProviderName, Provider>;
@@ -79,7 +79,7 @@ export function normaliseDoneStatuses(value: unknown): DoneStatusSets {
   if (typeof value === 'object') {
     const out: DoneStatusSets = {};
     for (const [k, v] of Object.entries(value)) {
-      if (!(PROVIDERS as Record<string, unknown>)[k]) throw new Error(`doneStatuses has an unknown provider '${k}'; use jira, linear or github`);
+      if (!(PROVIDER_FACTORIES as Record<string, unknown>)[k]) throw new Error(`doneStatuses has an unknown provider '${k}'; use jira, linear or github`);
       out[k as ProviderName] = toSet(v, `doneStatuses.${k}`);
     }
     return out;
@@ -95,7 +95,7 @@ export function normaliseNotFixed(value: unknown): Set<string> | undefined {
 
 export function createProviders(env: Env, options: ProviderOptions = {}): Providers {
   const out = {} as Providers;
-  for (const [name, mod] of Object.entries(PROVIDERS)) out[name as ProviderName] = mod.create(env, options);
+  for (const [name, mod] of Object.entries(PROVIDER_FACTORIES)) out[name as ProviderName] = mod.create(env, options);
   return out;
 }
 

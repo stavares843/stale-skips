@@ -1,11 +1,13 @@
 #!/usr/bin/env node
+import path = require('node:path');
 import { resolveOptions, FAIL_ON } from '../lib/options';
 import { findFiles, scanFiles } from '../lib/scan';
 import { analyze } from '../lib/analyze';
 import { mask } from '../lib/mask';
-import outputs = require('../lib/outputs');
-import type { Config, Env, Options } from '../lib/types';
+import { forOutput, writeFile, writeReports } from '../lib/outputs';
+import { formatJson, formatMarkdown, formatText } from '../lib/format';
 import { errorMessage, errorStack } from '../lib/errors';
+import type { Config, Env, Options, Report } from '../lib/types';
 
 const HELP = `Usage: stale-skips [paths or globs...] [options]
 
@@ -138,6 +140,37 @@ interface Stream {
   write(chunk: string): unknown;
 }
 
+/** The CLI's output: --json or --markdown with no file print instead of the summary; with a file they write it. */
+function emit(fullReport: Report, config: Config, { args = {}, env, cwd, print, warn }: {
+  args?: { json?: string | boolean; markdown?: string | boolean };
+  env: Env;
+  cwd: string;
+  print: (s: string) => void;
+  warn: (s: string) => void;
+}): void {
+  const report = forOutput(fullReport, config);
+  const toStdout = [args.json === true && 'json', args.markdown === true && 'markdown'].filter(Boolean);
+  if (toStdout.length > 1) warn('--json and --markdown both print to stdout; printing JSON only');
+  if (args.json === true) print(formatJson(report, { env }).trimEnd());
+  else if (args.markdown === true) print(formatMarkdown(report, { maxLines: config.maxLines, env }).trimEnd());
+  else print(formatText(report, { maxLines: config.maxLines, env }));
+
+  const files: [string, string | boolean | undefined, () => string][] = [
+    ['--json', args.json, () => formatJson(report, { env })],
+    ['--markdown', args.markdown, () => formatMarkdown(report, { maxLines: config.maxLines, env })],
+  ];
+  for (const [flag, value, render] of files) {
+    if (typeof value !== 'string') continue;
+    try {
+      writeFile(path.resolve(cwd, value), render());
+    } catch (err: unknown) {
+      warn(`${flag}: could not write ${value}: ${errorMessage(err)}`);
+    }
+  }
+  const { problems } = writeReports(fullReport, config, { env, cwd });
+  for (const p of problems) warn(p);
+}
+
 /** Run the CLI and return the exit code; tests replace env, cwd and the streams. */
 export async function main(
   argv: string[],
@@ -176,7 +209,7 @@ export async function main(
   const entries = scanFiles(files, config, cwd);
   const report = await analyze(entries, config, { env, mode: 'scan' });
   report.files = files.length;
-  outputs.emit(report, config, {
+  emit(report, config, {
     args,
     env,
     cwd,

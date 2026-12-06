@@ -1,6 +1,6 @@
 import fs = require('node:fs');
 import path = require('node:path');
-import { formatText, formatMarkdown, formatJson, withoutTitles } from './format';
+import { formatMarkdown, formatJson, withoutTitles } from './format';
 import type { Config, Env, Report } from './types';
 import { errorMessage } from './errors';
 
@@ -26,7 +26,8 @@ export function forOutput(report: Report, config: Pick<Config, 'includeTitles'>)
   return config.includeTitles === false ? withoutTitles(report) : report;
 }
 
-function writeFile(file: string, text: string): void {
+/** Write text to file, creating its folder. */
+export function writeFile(file: string, text: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
 }
@@ -65,35 +66,4 @@ export function writeReports(
     }
   }
   return { written, problems };
-}
-
-/** The CLI's output: --json or --markdown with no file print instead of the summary; with a file they write it. */
-export function emit(fullReport: Report, config: Config, { args = {}, env, cwd, print, warn }: {
-  args?: { json?: string | boolean; markdown?: string | boolean };
-  env: Env;
-  cwd: string;
-  print: (s: string) => void;
-  warn: (s: string) => void;
-}): void {
-  const report = forOutput(fullReport, config);
-  const toStdout = [args.json === true && 'json', args.markdown === true && 'markdown'].filter(Boolean);
-  if (toStdout.length > 1) warn('--json and --markdown both print to stdout; printing JSON only');
-  if (args.json === true) print(formatJson(report, { env }).trimEnd());
-  else if (args.markdown === true) print(formatMarkdown(report, { maxLines: config.maxLines, env }).trimEnd());
-  else print(formatText(report, { maxLines: config.maxLines, env }));
-
-  const files: [string, string | boolean | undefined, () => string][] = [
-    ['--json', args.json, () => formatJson(report, { env })],
-    ['--markdown', args.markdown, () => formatMarkdown(report, { maxLines: config.maxLines, env })],
-  ];
-  for (const [flag, value, render] of files) {
-    if (typeof value !== 'string') continue;
-    try {
-      writeFile(path.resolve(cwd, value), render());
-    } catch (err: unknown) {
-      warn(`${flag}: could not write ${value}: ${errorMessage(err)}`);
-    }
-  }
-  const { problems } = writeReports(fullReport, config, { env, cwd });
-  for (const p of problems) warn(p);
 }

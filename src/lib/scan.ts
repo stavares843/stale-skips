@@ -58,7 +58,6 @@ interface CallContext {
   line: number;
 }
 
-/** A scanned skip: an Entry plus what list mode needs to place it. */
 interface RefText {
   text: string;
   hint?: 'jira' | 'linear';
@@ -71,6 +70,7 @@ interface Enclosing {
   insideIf: boolean;
 }
 
+/** A scanned skip: an Entry plus what list mode needs to place it. */
 export type ScanEntry = Entry & { line: number; column: number; commentRefs: RawRef[]; loadTime: boolean };
 
 const KEYWORDS_BEFORE_EXPRESSION = new Set([
@@ -520,20 +520,33 @@ function conditionOf(tokens: Token[], arg: Span | undefined): 'none' | 'never' |
   return isFunctionArg(tokens, arg) ? 'function' : 'expression';
 }
 
-/**
- * Scan one file's source. loadTime: Playwright records the marker while loading the
- * file, so --list sees it; scope: the lines a modifier outside any test applies to.
- */
-export function scanSource(src: string, file: string, config: Pick<Config, 'keys'> & { annotationTypes?: string[] }): ScanEntry[] {
-  const keys = config.keys;
-  const annotationTypes = config.annotationTypes || DEFAULTS.annotationTypes;
+/** A file's tokens and the indexes every step below reads. */
+interface Source {
+  src: string;
+  tokens: Token[];
+  comments: Comment[];
+  match: number[];
+  parent: number[];
+  starts: number[];
+  line: (pos: number) => number;
+}
+
+/** The calls of interest, keyed by the index of their "(", and the chained calls by their second "(". */
+interface Calls {
+  byOpen: Map<number, Call>;
+  byChainedOpen: Map<number, Call>;
+}
+
+function readSource(src: string, file: string): Source {
   const { tokens, comments } = tokenize(src, { jsx: !/\.[cm]?ts$/.test(String(file)) });
   const { match, parent } = matchBrackets(tokens);
   const starts = lineStarts(src);
-  const line = (pos: number): number => lineAt(starts, pos);
+  return { src, tokens, comments, match, parent, starts, line: (pos) => lineAt(starts, pos) };
+}
 
-  // Every call of interest, keyed by the index of its "(".
-  const calls = new Map<number, Call>();
+function findCalls({ tokens, match }: Source): Calls {
+  const byOpen = new Map<number, Call>();
+  const byChainedOpen = new Map<number, Call>();
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i];
     if (!(t.type === 'punc' && t.value === '(' && match[i] > i)) continue;
@@ -548,217 +561,243 @@ export function scanSource(src: string, file: string, config: Pick<Config, 'keys
       call.chainedArgs = splitArgs(tokens, o, match[o], match);
       call.chainedOpen = o;
       call.chainedClose = match[o];
+      byChainedOpen.set(o, call);
     }
-    calls.set(i, call);
+    byOpen.set(i, call);
   }
+  return { byOpen, byChainedOpen };
+}
 
-  // The title and options of test-like calls, used as context.
-  const contextOf = (call: Call): CallContext | undefined => {
-    const args = call.chainedArgs || call.args;
-    const title = stringValue(tokens, args[0]);
-    if (title === undefined) return undefined;
-    const details = args.length >= 3 ? args[1] : undefined;
-    return { title, details, kind: call.info.context, line: line(tokens[call.start].start) };
-  };
+/** The title and options of a test-like call, used as context. */
+function contextOf(s: Source, call: Call): CallContext | undefined {
+  const args = call.chainedArgs || call.args;
+  const title = stringValue(s.tokens, args[0]);
+  if (title === undefined) return undefined;
+  const details = args.length >= 3 ? args[1] : undefined;
+  return { title, details, kind: call.info.context, line: s.line(s.tokens[call.start].start) };
+}
 
-  const chainedOwner = new Map<number, Call>();
-  for (const c of calls.values()) if (c.chainedOpen !== undefined) chainedOwner.set(c.chainedOpen, c);
-
-  // The calls whose arguments contain a token, innermost first, with the function
-  // bodies between each and the token, and whether an if/else wraps it.
-  function enclosing(index: number): { up: Enclosing[]; topFnDepth: number; insideIf: boolean } {
-    const out: Enclosing[] = [];
-    let p = parent[index];
-    let fnDepth = 0;
-    let insideIf = false;
-    while (p !== -1) {
-      const tok = tokens[p];
-      if (tok.value === '{') {
-        const before = tokens[p - 1];
-        if (before && before.value === ')' && match[p - 1] >= 0) {
-          const kw = tokens[match[p - 1] - 1];
-          if (kw && kw.type === 'id' && ['if', 'for', 'while', 'switch', 'catch'].includes(kw.value)) {
-            if (kw.value === 'if') insideIf = true;
-          } else fnDepth++;
-        } else if (before && before.value === '=>') fnDepth++;
-        else if (before && before.type === 'id' && before.value === 'else') insideIf = true;
-      }
-      if (tok.value === '(') {
-        const owner = calls.get(p) || chainedOwner.get(p);
-        if (owner) {
-          out.push({ call: owner, fnDepth, insideIf: out.length === 0 ? insideIf : false });
-          fnDepth = 0;
-        } else {
-          const kw = tokens[p - 1];
-          if (kw && kw.type === 'id' && kw.value === 'if') insideIf = true;
-        }
-      }
-      p = parent[p];
+/**
+ * The calls whose arguments contain a token, innermost first, with the function
+ * bodies between each and the token, and whether an if/else wraps it.
+ */
+function enclosing({ tokens, match, parent }: Source, calls: Calls, index: number): { up: Enclosing[]; topFnDepth: number; insideIf: boolean } {
+  const out: Enclosing[] = [];
+  let p = parent[index];
+  let fnDepth = 0;
+  let insideIf = false;
+  while (p !== -1) {
+    const tok = tokens[p];
+    if (tok.value === '{') {
+      const before = tokens[p - 1];
+      if (before && before.value === ')' && match[p - 1] >= 0) {
+        const kw = tokens[match[p - 1] - 1];
+        if (kw && kw.type === 'id' && ['if', 'for', 'while', 'switch', 'catch'].includes(kw.value)) {
+          if (kw.value === 'if') insideIf = true;
+        } else fnDepth++;
+      } else if (before && before.value === '=>') fnDepth++;
+      else if (before && before.type === 'id' && before.value === 'else') insideIf = true;
     }
-    // A one-line "if (x) test.skip()" has no block to walk through.
-    const prev = index > 0 ? tokens[index - 1] : undefined;
-    if (prev && prev.value === ')' && match[index - 1] >= 0) {
-      const kw = tokens[match[index - 1] - 1];
-      if (kw && kw.type === 'id' && kw.value === 'if') insideIf = true;
+    if (tok.value === '(') {
+      const owner = calls.byOpen.get(p) || calls.byChainedOpen.get(p);
+      if (owner) {
+        out.push({ call: owner, fnDepth, insideIf: out.length === 0 ? insideIf : false });
+        fnDepth = 0;
+      } else {
+        const kw = tokens[p - 1];
+        if (kw && kw.type === 'id' && kw.value === 'if') insideIf = true;
+      }
     }
-    if (prev && prev.type === 'id' && prev.value === 'else') insideIf = true;
-    return { up: out, topFnDepth: fnDepth, insideIf };
+    p = parent[p];
   }
-
-  // The token index of the block a function argument opens, or -1.
-  function bodyOpen(arg: Span | undefined): number {
-    if (!arg || !isFunctionArg(tokens, arg)) return -1;
-    for (let i = arg.from; i <= arg.to; i++) {
-      const t = tokens[i];
-      if (t.type === 'punc' && t.value === '=>') {
-        const next = tokens[i + 1];
-        return next && next.value === '{' && i + 1 <= arg.to ? i + 1 : -1;
-      }
-      if (t.type === 'id' && t.value === 'function') {
-        let j = i + 1;
-        while (j <= arg.to && tokens[j].value !== '(') j++;
-        if (j > arg.to || match[j] < 0) return -1;
-        const next = tokens[match[j] + 1];
-        return next && next.value === '{' && match[j] + 1 <= arg.to ? match[j] + 1 : -1;
-      }
-      // Skip parameter lists and destructuring, whose braces are not the body.
-      if (t.type === 'punc' && (t.value === '(' || t.value === '[' || t.value === '{') && match[i] > i) i = match[i];
-    }
-    return -1;
+  // A one-line "if (x) test.skip()" has no block to walk through.
+  const prev = index > 0 ? tokens[index - 1] : undefined;
+  if (prev && prev.value === ')' && match[index - 1] >= 0) {
+    const kw = tokens[match[index - 1] - 1];
+    if (kw && kw.type === 'id' && kw.value === 'if') insideIf = true;
   }
+  if (prev && prev.type === 'id' && prev.value === 'else') insideIf = true;
+  return { up: out, topFnDepth: fnDepth, insideIf };
+}
 
-  // Comments in a call's head, at the end of its line, and in the block above it.
-  // Comments inside a body are about the code there, not about the skip.
-  const commentText = (startTok: Token, endTok: Token, body: number): string[] => {
-    const texts: string[] = [];
-    const headEnd = body >= 0 ? tokens[body].start : endTok.end;
-    const endLine = line(endTok.end - 1);
-    for (const c of comments) {
-      if (c.start >= startTok.start && c.start < headEnd) texts.push(c.value);
-      else if (body < 0 && c.start >= endTok.end && line(c.start) === endLine) texts.push(c.value);
+/** The token index of the block a function argument opens, or -1. */
+function bodyOpen({ tokens, match }: Source, arg: Span | undefined): number {
+  if (!arg || !isFunctionArg(tokens, arg)) return -1;
+  for (let i = arg.from; i <= arg.to; i++) {
+    const t = tokens[i];
+    if (t.type === 'punc' && t.value === '=>') {
+      const next = tokens[i + 1];
+      return next && next.value === '{' && i + 1 <= arg.to ? i + 1 : -1;
     }
-    const startLine = line(startTok.start);
-    let l = startLine - 1;
-    while (l >= 1) {
-      const above = comments.filter((c) => line(c.end) === l || (line(c.start) <= l && line(c.end) >= l));
-      if (!above.length) break;
-      const lineText = src.slice(starts[l - 1], starts[l] === undefined ? src.length : starts[l] - 1).trim();
-      if (!/^(\/\/|\/\*|\*)/.test(lineText)) break;
-      texts.unshift(...above.map((c) => c.value));
-      l = Math.min(...above.map((c) => line(c.start))) - 1;
+    if (t.type === 'id' && t.value === 'function') {
+      let j = i + 1;
+      while (j <= arg.to && tokens[j].value !== '(') j++;
+      if (j > arg.to || match[j] < 0) return -1;
+      const next = tokens[match[j] + 1];
+      return next && next.value === '{' && match[j] + 1 <= arg.to ? match[j] + 1 : -1;
     }
-    return [...new Set(texts)];
-  };
+    // Skip parameter lists and destructuring, whose braces are not the body.
+    if (t.type === 'punc' && (t.value === '(' || t.value === '[' || t.value === '{') && match[i] > i) i = match[i];
+  }
+  return -1;
+}
 
-  // The innermost enclosing describe's lines, or the whole file.
-  const scopeOf = (up: Enclosing[]): { from: number; to: number } => {
-    const d = up.find((u) => u.call.info.context === 'describe');
-    if (!d) return { from: 1, to: starts.length };
-    return { from: line(tokens[d.call.start].start), to: line(tokens[d.call.chainedClose || d.call.close].end) };
-  };
+/**
+ * Comments in a call's head, at the end of its line, and in the block above it.
+ * Comments inside a body are about the code there, not about the skip.
+ */
+function commentText({ src, tokens, comments, starts, line }: Source, startTok: Token, endTok: Token, body: number): string[] {
+  const texts: string[] = [];
+  const headEnd = body >= 0 ? tokens[body].start : endTok.end;
+  const endLine = line(endTok.end - 1);
+  for (const c of comments) {
+    if (c.start >= startTok.start && c.start < headEnd) texts.push(c.value);
+    else if (body < 0 && c.start >= endTok.end && line(c.start) === endLine) texts.push(c.value);
+  }
+  let l = line(startTok.start) - 1;
+  while (l >= 1) {
+    const above = comments.filter((c) => line(c.end) === l || (line(c.start) <= l && line(c.end) >= l));
+    if (!above.length) break;
+    const lineText = src.slice(starts[l - 1], starts[l] === undefined ? src.length : starts[l] - 1).trim();
+    if (!/^(\/\/|\/\*|\*)/.test(lineText)) break;
+    texts.unshift(...above.map((c) => c.value));
+    l = Math.min(...above.map((c) => line(c.start))) - 1;
+  }
+  return [...new Set(texts)];
+}
 
+/** The innermost enclosing describe's lines, or the whole file. */
+function scopeOf({ tokens, starts, line }: Source, up: Enclosing[]): { from: number; to: number } {
+  const d = up.find((u) => u.call.info.context === 'describe');
+  if (!d) return { from: 1, to: starts.length };
+  return { from: line(tokens[d.call.start].start), to: line(tokens[d.call.chainedClose || d.call.close].end) };
+}
+
+/** How a marker call is written: with its own title, or as a modifier with a reason and condition. */
+interface MarkerForm {
+  titleForm: boolean;
+  reason?: string;
+  condition: ReturnType<typeof conditionOf>;
+  ownTitle?: string;
+  ownDetails?: Span;
+}
+
+function markerForm({ tokens }: Source, call: Call): MarkerForm {
+  const { info } = call;
+  if (info.chained) {
+    // A plain runIf has no marker and never gets here; an explicit .skip in the chain always skips.
+    const chained = call.chainedArgs || [];
+    return {
+      titleForm: true,
+      condition: info.skipIf ? conditionOf(tokens, call.args[0]) : 'none',
+      ownTitle: stringValue(tokens, chained[0]),
+      ownDetails: chained.length >= 3 ? chained[1] : undefined,
+    };
+  }
+  const first = stringValue(tokens, call.args[0]);
+  const last = call.args[call.args.length - 1];
+  const hasFn = call.args.length >= 2 && last && isFunctionArg(tokens, last);
+  const titleForm = call.name !== 'this.skip' && first !== undefined
+    && (hasFn || info.xPrefixed || info.context === 'describe' || !info.playwrightStyle);
+  if (titleForm) return { titleForm, condition: 'none', ownTitle: first, ownDetails: call.args.length >= 3 ? call.args[1] : undefined };
+  if (call.args.length === 1 && first !== undefined) return { titleForm, condition: 'none', reason: first };
+  return { titleForm, condition: conditionOf(tokens, call.args[0]), reason: stringValue(tokens, call.args[1]) };
+}
+
+/**
+ * Playwright records a modifier at load time only at file or describe level, outside
+ * tests and hooks, with a condition that is not a function of fixtures.
+ */
+function isLoadTime(call: Call, form: MarkerForm, up: Enclosing[], topFnDepth: number, hookOrBody: boolean): boolean {
+  if (form.titleForm) return true;
+  const directly = up.length ? up[0].call.info.context === 'describe' && up[0].fnDepth <= 1 : topFnDepth === 0;
+  return directly && !hookOrBody && form.condition !== 'function' && call.name !== 'this.skip';
+}
+
+/** The references a marker names: in its reason, titles, tags, annotations and nearby comments. */
+function refsOf(
+  s: Source,
+  call: Call,
+  form: MarkerForm,
+  contexts: CallContext[],
+  config: { keys: Config['keys']; annotationTypes: string[] },
+): { rawRefs: RawRef[]; commentRefs: RawRef[] } {
+  const { tokens, match } = s;
+  const refTexts: RefText[] = [];
+  if (form.reason) refTexts.push({ text: form.reason });
+  for (const c of contexts) {
+    refTexts.push(...titleTagText(c.title));
+    refTexts.push(...detailsRefsText(tokens, c.details, match, config.annotationTypes));
+  }
+  refTexts.push(...titleTagText(form.ownTitle));
+  refTexts.push(...detailsRefsText(tokens, form.ownDetails, match, config.annotationTypes));
+  const ownArgs = call.chainedArgs || call.args;
+  const body = form.titleForm ? bodyOpen(s, ownArgs[ownArgs.length - 1]) : -1;
+  for (const text of commentText(s, tokens[call.start], tokens[call.chainedClose || call.close], body)) refTexts.push({ text, comment: true });
+
+  const rawRefs: RawRef[] = [];
+  const commentRefs: RawRef[] = [];
+  for (const { text, hint, comment } of refTexts) {
+    for (const ref of extractRefs(text, config.keys, { comment })) {
+      const r = withHint(ref, hint);
+      if (comment) addRef(commentRefs, r);
+      addRef(rawRefs, r);
+    }
+  }
+  return { rawRefs, commentRefs };
+}
+
+/**
+ * Scan one file's source. loadTime: Playwright records the marker while loading the
+ * file, so --list sees it; scope: the lines a modifier outside any test applies to.
+ */
+export function scanSource(src: string, file: string, config: Pick<Config, 'keys'> & { annotationTypes?: string[] }): ScanEntry[] {
+  const s = readSource(src, file);
+  const refConfig = { keys: config.keys, annotationTypes: config.annotationTypes || DEFAULTS.annotationTypes };
+  const calls = findCalls(s);
   const entries: ScanEntry[] = [];
-  for (const call of calls.values()) {
+  for (const call of calls.byOpen.values()) {
     const { info } = call;
     if (!info.marker) continue;
-    const startTok = tokens[call.start];
-    const { up, topFnDepth, insideIf } = enclosing(call.start);
-    const contexts = up.map((u) => contextOf(u.call)).filter((c): c is CallContext => Boolean(c));
-    const describes = contexts.filter((c) => c.kind === 'describe').reverse();
+    const form = markerForm(s, call);
+    if (form.condition === 'never') continue;
+    const { up, topFnDepth, insideIf } = enclosing(s, calls, call.start);
+    const contexts = up.map((u) => contextOf(s, u.call)).filter((c): c is CallContext => Boolean(c));
+    const describes = contexts.filter((c) => c.kind === 'describe').reverse().map((d) => d.title);
     const innerTest = contexts.find((c) => c.kind === 'test');
     const hookOrBody = up.some((u) => u.call.info.hook) || Boolean(innerTest);
 
-    let titleForm: boolean;
-    let reason: string | undefined;
-    let condition: ReturnType<typeof conditionOf> = 'none';
-    let ownTitle: string | undefined;
-    let ownDetails: Span | undefined;
-    if (info.chained) {
-      titleForm = true;
-      if (info.skipIf) condition = conditionOf(tokens, call.args[0]);
-      // A plain runIf has no marker and never gets here; an explicit .skip in the chain always skips.
-      const chained = call.chainedArgs || [];
-      ownTitle = stringValue(tokens, chained[0]);
-      ownDetails = chained.length >= 3 ? chained[1] : undefined;
-    } else {
-      const first = stringValue(tokens, call.args[0]);
-      const last = call.args[call.args.length - 1];
-      const hasFn = call.args.length >= 2 && last && isFunctionArg(tokens, last);
-      titleForm = first !== undefined && (hasFn || info.xPrefixed || info.context === 'describe' || !info.playwrightStyle);
-      if (call.name === 'this.skip') titleForm = false;
-      if (titleForm) {
-        ownTitle = first;
-        ownDetails = call.args.length >= 3 ? call.args[1] : undefined;
-      } else if (call.args.length === 1 && first !== undefined) {
-        reason = first;
-      } else {
-        condition = conditionOf(tokens, call.args[0]);
-        reason = stringValue(tokens, call.args[1]);
-      }
-    }
-    if (condition === 'never') continue;
-
-    // Playwright records a modifier at load time only at file or describe level, outside
-    // tests and hooks, with a condition that is not a function of fixtures.
-    let directly: boolean;
-    if (!up.length) directly = topFnDepth === 0;
-    else directly = up[0].call.info.context === 'describe' && !up[0].call.info.marker ? up[0].fnDepth <= 1 : false;
-    if (up.length && up[0].call.info.context === 'describe' && up[0].call.info.marker) directly = up[0].fnDepth <= 1;
-    const conditional = condition === 'expression' || condition === 'function' || insideIf;
-    const loadTime = titleForm ? true : directly && !hookOrBody && condition !== 'function' && call.name !== 'this.skip';
-
-    const titleParts = describes.map((d) => d.title);
     let title: string;
-    if (titleForm) title = [...titleParts, ownTitle === undefined ? '(dynamic title)' : ownTitle].join(' › ');
-    else if (innerTest) title = [...titleParts, innerTest.title].join(' › ');
-    else if (titleParts.length) title = `${titleParts.join(' › ')} (every test)`;
+    if (form.titleForm) title = [...describes, form.ownTitle === undefined ? '(dynamic title)' : form.ownTitle].join(' › ');
+    else if (innerTest) title = [...describes, innerTest.title].join(' › ');
+    else if (describes.length) title = `${describes.join(' › ')} (every test)`;
     else title = '(every test in the file)';
 
-    const refTexts: RefText[] = [];
-    if (reason) refTexts.push({ text: reason });
-    for (const c of contexts) {
-      refTexts.push(...titleTagText(c.title));
-      refTexts.push(...detailsRefsText(tokens, c.details, match, annotationTypes));
-    }
-    refTexts.push(...titleTagText(ownTitle));
-    refTexts.push(...detailsRefsText(tokens, ownDetails, match, annotationTypes));
-    const endTok = tokens[call.chainedClose || call.close];
-    const ownArgs = call.chainedArgs || call.args;
-    const body = titleForm ? bodyOpen(ownArgs[ownArgs.length - 1]) : -1;
-    for (const text of commentText(startTok, endTok, body)) refTexts.push({ text, comment: true });
-
-    const rawRefs: RawRef[] = [];
-    const commentRefs: RawRef[] = [];
-    for (const { text, hint, comment } of refTexts) {
-      for (const ref of extractRefs(text, keys, { comment })) {
-        const r = withHint(ref, hint);
-        if (comment) addRef(commentRefs, r);
-        addRef(rawRefs, r);
-      }
-    }
-
+    const { rawRefs, commentRefs } = refsOf(s, call, form, contexts, refConfig);
     // Jest, Mocha and Cypress have no skip reason, so keys go in titles; read only as a
     // last resort, because a title can also name the ticket the test covers.
     if (!rawRefs.length) {
-      const titles = [...titleParts, titleForm ? ownTitle : innerTest && innerTest.title].filter((t): t is string => Boolean(t));
+      const titles = [...describes, form.titleForm ? form.ownTitle : innerTest && innerTest.title].filter((t): t is string => Boolean(t));
       for (const text of titles) {
-        for (const ref of extractRefs(text, keys)) addRef(rawRefs, ref);
+        for (const ref of extractRefs(text, config.keys)) addRef(rawRefs, ref);
       }
     }
 
-    const callLine = line(startTok.start);
+    const startTok = s.tokens[call.start];
+    const callLine = s.line(startTok.start);
+    const conditional = form.condition === 'expression' || form.condition === 'function';
     entries.push({
       file,
       line: callLine,
-      column: startTok.start - starts[callLine - 1] + 1,
+      column: startTok.start - s.starts[callLine - 1] + 1,
       title,
       kind: info.marker,
-      reason: reason || undefined,
-      conditional: conditional || undefined,
-      condition: condition === 'expression' || condition === 'function' ? sourceText(src, tokens, call.args[0]).slice(0, 120) : undefined,
-      loadTime,
+      reason: form.reason || undefined,
+      conditional: conditional || insideIf || undefined,
+      condition: conditional ? sourceText(src, s.tokens, call.args[0]).slice(0, 120) : undefined,
+      loadTime: isLoadTime(call, form, up, topFnDepth, hookOrBody),
       testLine: innerTest ? innerTest.line : undefined,
-      scope: !titleForm && !innerTest ? scopeOf(up) : undefined,
+      scope: !form.titleForm && !innerTest ? scopeOf(s, up) : undefined,
       rawRefs,
       commentRefs,
       origin: 'scan',

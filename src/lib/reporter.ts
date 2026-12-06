@@ -2,13 +2,12 @@ import { resolveOptions } from './options';
 import { collectFromSuite, describeTest } from './collect';
 import { displayPath } from './paths';
 import type { PwConfig, PwSuite } from './collect';
-import { analyze as analyzeFn } from './analyze';
-import { extractRefs as extractRefsFn } from './keys';
-import { formatText as formatTextFn, formatMarkdown as formatMarkdownFn, formatJson as formatJsonFn } from './format';
-import { mask as maskFn } from './mask';
-import { scanFiles as scanFilesFn, findFiles as findFilesFn, scanSource as scanSourceFn } from './scan';
+import { analyze } from './analyze';
+import { formatText } from './format';
+import { mask } from './mask';
+import { scanFiles } from './scan';
 import type { ScanEntry } from './scan';
-import { writeReports as writeReportsFn, forOutput } from './outputs';
+import { writeReports, forOutput } from './outputs';
 import type * as T from './types';
 import { errorMessage, errorStack } from './errors';
 
@@ -16,9 +15,8 @@ const NAME = 'stale-skips';
 const PLAYWRIGHT_OPTIONS = new Set(['configDir', 'onlyFailures', 'outputFile', 'outputFolder']);
 
 /**
- * Playwright reporter: at the end of the run, looks up the issue behind every
- * skip, fixme and fail marker. Also works with --list, where only static markers exist.
- * Typed structurally, so the published types need no Playwright.
+ * Playwright reporter: at the end of a run, or a --list, looks up the issue behind every
+ * skip, fixme and fail marker. Typed structurally, so the published types need no Playwright.
  */
 class StaleSkipsReporter {
   options: T.Options;
@@ -52,11 +50,11 @@ class StaleSkipsReporter {
   }
 
   log(message: string): void {
-    console.log(maskFn(message));
+    console.log(mask(message));
   }
 
   warn(message: string): void {
-    console.warn(maskFn(`[${NAME}] WARNING: ${message}`));
+    console.warn(mask(`[${NAME}] WARNING: ${message}`));
   }
 
   /** True when no test has a result: a --list run, or one that stopped before any test. */
@@ -68,7 +66,7 @@ class StaleSkipsReporter {
   scanSuiteFiles(rootDir: string): ScanEntry[] | undefined {
     const files = [...new Set(this.suite!.allTests().map((t) => t.location && t.location.file).filter((f): f is string => Boolean(f)))];
     try {
-      return scanFilesFn(files, this.config, rootDir);
+      return scanFiles(files, this.config, rootDir);
     } catch (err: unknown) {
       this.warn(`could not read the test files: ${errorMessage(err)}`);
       return undefined;
@@ -140,19 +138,19 @@ class StaleSkipsReporter {
     let report: T.Report;
     try {
       const entries = await this.collect(mode);
-      report = await analyzeFn(entries, this.config, { mode, shard });
+      report = await analyze(entries, this.config, { mode, shard });
     } catch (err: unknown) {
       this.warn(`could not check skipped tests: ${errorStack(err)}`);
       return this.config.failOnLookupError ? { status: 'failed' } : undefined;
     }
     this.report = report;
-    this.log(`\n${formatTextFn(forOutput(report, this.config), { maxLines: this.config.maxLines })}\n`);
+    this.log(`\n${formatText(forOutput(report, this.config), { maxLines: this.config.maxLines })}\n`);
     await this.writeOutputs(report);
     return report.failures.length ? { status: 'failed' } : undefined;
   }
 
   async writeOutputs(report: T.Report): Promise<void> {
-    const { written, problems } = writeReportsFn(report, this.config);
+    const { written, problems } = writeReports(report, this.config);
     for (const p of problems) this.warn(p);
     const files = written.filter((f) => f !== process.env.GITHUB_STEP_SUMMARY);
     if (files.length) this.log(`stale-skips: reports written to ${files.map((f) => displayPath(process.cwd(), f)).join(' and ')}`);
@@ -172,17 +170,17 @@ declare namespace StaleSkipsReporter {
   export type ProviderName = T.ProviderName;
   export type Env = T.Env;
   export type Config = T.Config;
-  export const analyze: typeof analyzeFn;
-  export const extractRefs: typeof extractRefsFn;
+  export const analyze: typeof import('./analyze').analyze;
+  export const extractRefs: typeof import('./keys').extractRefs;
   export const resolveOptions: typeof import('./options').resolveOptions;
-  export const formatText: typeof formatTextFn;
-  export const formatMarkdown: typeof formatMarkdownFn;
-  export const formatJson: typeof formatJsonFn;
-  export const writeReports: typeof writeReportsFn;
-  export const scanFiles: typeof scanFilesFn;
-  export const findFiles: typeof findFilesFn;
-  export const scanSource: typeof scanSourceFn;
-  export const mask: typeof maskFn;
+  export const formatText: typeof import('./format').formatText;
+  export const formatMarkdown: typeof import('./format').formatMarkdown;
+  export const formatJson: typeof import('./format').formatJson;
+  export const writeReports: typeof import('./outputs').writeReports;
+  export const scanFiles: typeof import('./scan').scanFiles;
+  export const findFiles: typeof import('./scan').findFiles;
+  export const scanSource: typeof import('./scan').scanSource;
+  export const mask: typeof import('./mask').mask;
 }
 
 export = StaleSkipsReporter;
