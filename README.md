@@ -351,6 +351,7 @@ The reporter takes these as its options; the CLI takes the same as flags.
 | `cacheFile` | `node_modules/.cache/stale-skips/issues.json` | where statuses are cached |
 | `cacheTtl` | `900000` (15 minutes) | how long a status is reused; `0` turns the cache off |
 | `stepSummary` | `true` | append the markdown to `$GITHUB_STEP_SUMMARY` when it is set |
+| `includeTitles` | `true`, except in a public repository's step summary | show issue titles; `false` leaves them out of every output |
 | `scanSources` | `true` | also read the test files (comments, and runtime skips in list mode) |
 | `maxLines` | `50` | tests listed per bucket in the summary and the markdown |
 
@@ -368,6 +369,22 @@ any test runs. An unknown option name is a warning.
   issues and blocked tests folded into a `<details>` block. It is written to
   read well as a pull request comment, and is appended to
   `$GITHUB_STEP_SUMMARY` automatically when that variable is set.
+
+### Issue titles in public places
+
+Issue titles come from your tracker and can say more than you want in
+public: "Payments outage for a named customer", an unannounced feature. They
+are shown by default, with one exception: in GitHub Actions, when the event
+payload (`$GITHUB_EVENT_PATH`) says the repository is public
+(`repository.private` is `false`), the step summary leaves them out, because
+anyone can read it. Issue keys, statuses and links stay.
+
+- `includeTitles: true` (`--include-titles`) shows titles everywhere, the
+  public step summary included.
+- `includeTitles: false` (`--no-titles`) leaves them out of everything: the
+  printed summary, the JSON, the markdown and the step summary. Use it in a
+  public repository that uploads the report files as artifacts, which anyone
+  signed in can download.
 
 ## When the tracker is down
 

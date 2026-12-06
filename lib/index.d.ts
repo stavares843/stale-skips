@@ -51,6 +51,12 @@ declare namespace StaleSkips {
     cacheTtl?: number;
     /** Append the markdown report to $GITHUB_STEP_SUMMARY when it is set. Default true. */
     stepSummary?: boolean;
+    /**
+     * Show issue titles. Default: shown, except in the step summary of a public
+     * repository ($GITHUB_EVENT_PATH says repository.private is false).
+     * true shows them there too; false leaves them out of every output.
+     */
+    includeTitles?: boolean;
     /** Also read the test files: comments next to skips, and runtime skips in list mode. Default true. */
     scanSources?: boolean;
     /** Tests listed per bucket in the printed summary and the markdown. Default 50. */

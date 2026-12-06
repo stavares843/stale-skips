@@ -117,3 +117,57 @@ test('CLI: --json prints JSON, --markdown=file writes markdown', async (t) => {
   assert.match(out, /^## stale-skips/);
   assert.ok(fs.existsSync(path.join(dir, 'out', 'stale-skips.json')));
 });
+
+test('includeTitles: titles stay out of a public repository step summary unless asked for', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-titles-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const event = (isPrivate) => {
+    const f = path.join(dir, `event-${isPrivate}.json`);
+    fs.writeFileSync(f, JSON.stringify({ repository: { private: isPrivate } }));
+    return f;
+  };
+  const run = (options, eventPath) => {
+    const summary = path.join(dir, 'summary.md');
+    fs.writeFileSync(summary, '');
+    const config = resolveOptions({ outputDir: 'out', cwd: dir, cacheTtl: 0, ...options }, {});
+    writeReports(sampleReport(), config, { env: { GITHUB_STEP_SUMMARY: summary, ...(eventPath ? { GITHUB_EVENT_PATH: eventPath } : {}) } });
+    return {
+      summary: fs.readFileSync(summary, 'utf8'),
+      json: fs.readFileSync(path.join(dir, 'out', 'stale-skips.json'), 'utf8'),
+      md: fs.readFileSync(path.join(dir, 'out', 'stale-skips.md'), 'utf8'),
+    };
+  };
+  const title = /Totals \\\| taxes/;
+
+  const pub = run({}, event(false));
+  assert.doesNotMatch(pub.summary, title, 'public repository: no titles in the step summary');
+  assert.match(pub.summary, /\[PROJ-1\]\(https:\/\/example\.atlassian\.net\/browse\/PROJ-1\)/);
+  assert.match(pub.md, title, 'the files keep them by default');
+  assert.match(pub.json, /"title": "Totals \| taxes <b>"/);
+
+  assert.match(run({}, event(true)).summary, title, 'private repository');
+  assert.match(run({}, undefined).summary, title, 'no event payload');
+  assert.match(run({ includeTitles: true }, event(false)).summary, title, 'explicitly asked for');
+
+  const none = run({ includeTitles: false }, event(true));
+  for (const text of Object.values(none)) assert.doesNotMatch(text, /Totals/);
+  assert.throws(() => resolveOptions({ includeTitles: 'no' }, {}), /includeTitles must be true or false/);
+});
+
+test('CLI --no-titles leaves issue titles out of what it prints', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-cli-titles-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { startMock } = require('./helpers/mock-server');
+  const gh = await startMock(() => ({ status: 200, json: { state: 'closed', state_reason: 'completed', title: 'Secret roadmap item' } }));
+  t.after(() => gh.close());
+  fs.writeFileSync(path.join(dir, 'a.spec.js'), "test.skip(true, 'example/repo#3');\n");
+  const run = async (extra) => {
+    let out = '';
+    const io = { env: { GITHUB_API_URL: gh.url, LINEAR_API_URL: DEAD }, cwd: dir, stdout: { write: (s) => { out += s; } }, stderr: { write() {} } };
+    await main(['--no-cache', ...extra], io);
+    return out;
+  };
+  assert.match(await run([]), /Secret roadmap item/);
+  assert.doesNotMatch(await run(['--no-titles']), /Secret roadmap item/);
+  assert.doesNotMatch(await run(['--no-titles', '--json']), /Secret roadmap item/);
+});

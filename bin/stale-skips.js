@@ -26,6 +26,8 @@ Options:
   --markdown[=file]          print the markdown report, or write it to file
   --output-dir <dir>         also write stale-skips.json and stale-skips.md there
   --no-step-summary          do not append to $GITHUB_STEP_SUMMARY
+  --include-titles           show issue titles everywhere, also in a public repository's step summary
+  --no-titles                never show issue titles
   --projects <list>          accept only keys with these prefixes, such as PROJ,ENG
   --ignore-prefixes <list>   more prefixes that are never issue keys
   --linear-teams <list>      key prefixes that are Linear teams
@@ -102,6 +104,8 @@ function parseArgs(argv) {
     else if (arg === '--fail-on-lookup-error') options.failOnLookupError = true;
     else if (arg === '--fail-on-budget') options.failOnBudget = true;
     else if (arg === '--no-step-summary') options.stepSummary = false;
+    else if (arg === '--include-titles') options.includeTitles = true;
+    else if (arg === '--no-titles') options.includeTitles = false;
     else if (arg === '--no-cache') options.cacheTtl = 0;
     else if (LIST_FLAGS[arg]) options[LIST_FLAGS[arg]] = splitList(next());
     else if (NUMBER_FLAGS[arg]) {
