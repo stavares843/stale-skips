@@ -106,3 +106,38 @@ test('a cache file of the old format is ignored', (t) => {
   fs.writeFileSync(file, JSON.stringify({ version: 1, entries: { 'x|jira:PROJ-1': { at: Date.now(), result: { status: 'Done', done: true } } } }));
   assert.equal(new Cache({ file, ttl: 60_000 }).get('x', 'jira:PROJ-1'), undefined);
 });
+
+test('the cache folder is created private, and refused when it is not ours', (t) => {
+  const file = tmpFile(t);
+  const c = new Cache({ file, ttl: 60_000 });
+  c.set('x', 'y', { status: 'Done' });
+  assert.equal(c.save(), undefined);
+  assert.equal((fs.statSync(path.dirname(file)).mode & 0o777).toString(8), '700');
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['issues.json'], 'no temp file left behind');
+
+  // Another user's folder: neither read nor written.
+  const foreign = new Cache({ file, ttl: 60_000, uid: () => -1 });
+  assert.equal(foreign.get('x', 'y'), undefined);
+  assert.match(foreign.problem, /is not owned by the current user/);
+  foreign.set('x', 'z', { status: 'Open' });
+  assert.match(foreign.save(), /is not owned by the current user/);
+
+  // A link in place of the folder is refused too.
+  const real = path.join(path.dirname(path.dirname(file)), 'real');
+  fs.mkdirSync(real);
+  const linked = path.join(path.dirname(path.dirname(file)), 'linked');
+  fs.symlinkSync(real, linked);
+  const viaLink = new Cache({ file: path.join(linked, 'issues.json'), ttl: 60_000 });
+  viaLink.set('x', 'y', { status: 'Done' });
+  assert.match(viaLink.save(), /is not a folder/);
+  assert.deepEqual(fs.readdirSync(real), []);
+});
+
+test('Linear cache identity: one per API key, without the key in it', () => {
+  const linear = require('../lib/providers/linear');
+  const a = linear.create({ LINEAR_API_KEY: 'lin-key-workspace-a' }).identity;
+  const b = linear.create({ LINEAR_API_KEY: 'lin-key-workspace-b' }).identity;
+  assert.notEqual(a, b);
+  assert.ok(a.startsWith('https://api.linear.app/graphql#'));
+  assert.ok(!a.includes('workspace-a'));
+});

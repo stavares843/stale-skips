@@ -408,7 +408,12 @@ UNKNOWN and the summary says why.
   (status, category, state type, state reason, resolution and title), never
   whether that counts as done, so a change to `doneStatuses` or
   `notFixedResolutions` applies to cached issues at once. It never holds
-  credentials.
+  credentials. Without a `node_modules` folder the cache goes to the system
+  temp folder, which other users share: the cache folder is created readable
+  by you alone, the file is written through a new temporary file of its own,
+  and a cache folder that is a link or belongs to another user is neither
+  read nor written. Linear entries are also keyed by a hash of the API key,
+  so two workspaces never share them.
 - **Circuit breaker.** The first network error, timeout, 5xx or rate-limit
   answer from a provider stops all further calls to that provider for the
   run; they are reported as `not sent`. A provider that is down costs one
