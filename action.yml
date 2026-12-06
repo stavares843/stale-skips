@@ -92,6 +92,14 @@ runs:
           echo "stale-skips: needs Node 20 or later on the runner (found: $(node --version 2>/dev/null || echo none)); add actions/setup-node before this step" >&2
           exit 2
         fi
+        # The repository holds TypeScript source; a checkout of the action has no dist/ until it is compiled.
+        # Only the compiler is fetched, and type checking is left to the package's own CI.
+        if [ ! -f "$ACTION_PATH/dist/bin/stale-skips.js" ]; then
+          npx --yes --package=typescript@6 -- tsc -p "$ACTION_PATH/tsconfig.json" --noCheck --declaration false >&2 || {
+            echo "stale-skips: could not compile the action" >&2
+            exit 2
+          }
+        fi
         paths=()
         extra=()
         allow=()
@@ -108,7 +116,7 @@ runs:
         fi
         report="$RUNNER_TEMP/stale-skips.json"
         code=0
-        node "$ACTION_PATH/bin/stale-skips.js" ${args[@]+"${args[@]}"} ${extra[@]+"${extra[@]}"} --json="$report" || code=$?
+        node "$ACTION_PATH/dist/bin/stale-skips.js" ${args[@]+"${args[@]}"} ${extra[@]+"${extra[@]}"} --json="$report" || code=$?
         if [ -f "$report" ]; then
           node -e 'const c = require(process.argv[1]).counts; for (const k of ["stale", "resolved_not_fixed", "untracked", "unknown", "blocked"]) console.log(`${k}=${c[k]}`);' "$report" >> "$GITHUB_OUTPUT"
         fi

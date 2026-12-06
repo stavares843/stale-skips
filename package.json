@@ -2,26 +2,30 @@
   "name": "stale-skips",
   "version": "0.1.0",
   "description": "Find skipped and fixme tests whose blocking Jira, Linear or GitHub issue is already resolved. A Playwright reporter and a static scanner for Jest, Vitest, Mocha and Cypress.",
-  "main": "lib/index.js",
-  "types": "lib/index.d.ts",
+  "main": "dist/lib/index.js",
+  "types": "dist/lib/index.d.ts",
   "bin": {
-    "stale-skips": "bin/stale-skips.js"
+    "stale-skips": "dist/bin/stale-skips.js"
   },
   "exports": {
     ".": {
-      "types": "./lib/index.d.ts",
-      "import": "./lib/index.mjs",
-      "default": "./lib/index.js"
+      "import": {
+        "types": "./dist/lib/index.d.mts",
+        "default": "./dist/lib/index.mjs"
+      },
+      "default": {
+        "types": "./dist/lib/index.d.ts",
+        "default": "./dist/lib/index.js"
+      }
     },
     "./reporter": {
-      "types": "./lib/reporter.d.ts",
-      "default": "./lib/reporter.js"
+      "types": "./dist/lib/reporter.d.ts",
+      "default": "./dist/lib/reporter.js"
     },
     "./package.json": "./package.json"
   },
   "files": [
-    "lib",
-    "bin",
+    "dist",
     "action.yml",
     "README.md",
     "LICENSE"
@@ -52,7 +56,8 @@
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "prepublishOnly": "npm run build && npm test"
   },
   "peerDependencies": {
     "@playwright/test": ">=1.42.0"
