@@ -1,9 +1,8 @@
-'use strict';
-
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { classify } = require('../lib/classify');
-const { resolveOptions } = require('../lib/options');
+import test = require('node:test');
+import assert = require('node:assert/strict');
+import { classify } from '../dist/lib/classify';
+import { resolveOptions } from '../dist/lib/options';
+import { globToRegExp } from '../dist/lib/glob';
 
 const issues = new Map([
   ['jira:PROJ-1', { id: 'jira:PROJ-1', found: true, done: true, status: 'Done' }],
@@ -12,7 +11,7 @@ const issues = new Map([
   ['github:example/repo#4', { id: 'github:example/repo#4', found: true, done: false, notFixed: true, status: 'closed', resolution: 'not_planned' }],
 ]);
 
-const t = (refs, extra = {}) => ({ file: 'tests/a.spec.ts', line: 1, title: 'x', kind: 'skip', refs, ...extra });
+const t = (refs: string[], extra: object = {}) => ({ file: 'tests/a.spec.ts', line: 1, title: 'x', kind: 'skip', refs, ...extra });
 const cfg = (options = {}) => resolveOptions({ cacheTtl: 0, ...options }, {});
 
 test('buckets', () => {
@@ -96,7 +95,6 @@ test('allowUntracked globs match Windows paths too', () => {
 });
 
 test('a leading **/ in a glob also matches at the top level', () => {
-  const { globToRegExp } = require('../lib/glob');
   const re = globToRegExp('**/legacy/*.spec.ts');
   assert.ok(re.test('legacy/a.spec.ts'));
   assert.ok(re.test('tests/legacy/a.spec.ts'));

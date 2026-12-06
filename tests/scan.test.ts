@@ -1,16 +1,16 @@
-'use strict';
+import test = require('node:test');
+import assert = require('node:assert/strict');
+import path = require('node:path');
+import { scanSource, scanFiles, findFiles, tokenize } from '../dist/lib/scan';
+import { resolveOptions } from '../dist/lib/options';
+import { refId } from '../dist/lib/keys';
+import fs = require('node:fs');
+import os = require('node:os');
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const path = require('node:path');
-const { scanSource, scanFiles, findFiles, tokenize } = require('../lib/scan');
-const { resolveOptions } = require('../lib/options');
-const { refId } = require('../lib/keys');
-
-const FIXTURES = path.join(__dirname, 'fixtures', 'scan');
+const FIXTURES = path.join(__dirname, '..', 'tests', 'fixtures', 'scan');
 const config = resolveOptions({ cacheTtl: 0 }, {});
 
-function scanFixture(name) {
+function scanFixture(name: string) {
   return scanFiles([path.join(FIXTURES, name)], config, FIXTURES).map((e) => ({
     line: e.line,
     kind: e.kind,
@@ -93,10 +93,9 @@ test('the tokenizer survives JSX apostrophes, division and unterminated input', 
   assert.ok(tokenize('a /= 2; /re/g.test(x)').tokens.some((t) => t.type === 'regex'));
 });
 
-test('a lone apostrophe ends at its line and does not swallow a skip on a later line', () => {
-  // Outside parsed JSX (a .ts file, or a stray apostrophe anywhere) the
-  // tokenizer meets the quote itself. A quote cannot span lines, so it
-  // must not pair with the next quote further down and eat the skip.
+test('a lone apostrophe ends at its line and does not hide a skip on a later line', () => {
+  // A quote cannot span lines, so a stray apostrophe must not pair with a quote
+  // further down and take the skip with it.
   const later = "\ntest.skip(true, 'PROJ-12');\nconst z = 'ok';";
   for (const [src, file] of [
     ["const el = <p>Don't</p>;" + later, 'x.spec.ts'],
@@ -126,7 +125,7 @@ test('one-line if, condition false, string concatenation and a reason-only call'
 });
 
 test('findFiles: folders find test files only, globs match any source file', () => {
-  const rel = (list) => list.map((f) => path.relative(FIXTURES, f));
+  const rel = (list: string[]) => list.map((f) => path.relative(FIXTURES, f));
   assert.deepEqual(rel(findFiles(['.'], FIXTURES)), ['checkout.cy.js', 'component.test.jsx', 'jest.test.js', 'mocha.spec.js', 'playwright.spec.ts', 'vitest.test.ts']);
   assert.deepEqual(rel(findFiles(['*.cy.js', 'mocha.spec.js'], FIXTURES)), ['checkout.cy.js', 'mocha.spec.js']);
   assert.throws(() => findFiles(['missing'], FIXTURES), /no such file or folder: missing/);
@@ -236,8 +235,6 @@ test('a template literal annotation description is read', () => {
 });
 
 test('findFiles never looks inside node_modules', (t) => {
-  const fs = require('node:fs');
-  const os = require('node:os');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-find-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'node_modules', 'dep'), { recursive: true });

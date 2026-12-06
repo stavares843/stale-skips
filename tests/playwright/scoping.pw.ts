@@ -1,5 +1,5 @@
-// Used only by tests/playwright.test.js: which comments name the blocker.
-const { test } = require('@playwright/test');
+// Used only by tests/playwright.test.ts: which comments name the blocker.
+import { test } from '@playwright/test';
 
 test.fixme('static fixme, body comment is not the blocker', async () => {
   // regression guard for PROJ-2, see step #4

@@ -1,17 +1,18 @@
-'use strict';
+import test = require('node:test');
+import assert = require('node:assert/strict');
+import fs = require('node:fs');
+import os = require('node:os');
+import path = require('node:path');
+import { formatMarkdown, formatJson, formatText } from '../dist/lib/format';
+import { writeReports } from '../dist/lib/outputs';
+import { resolveOptions } from '../dist/lib/options';
+import { main } from '../dist/bin/stale-skips';
+import { DEAD } from './helpers/env';
+import { startMock } from './helpers/mock-server';
+import type { MarkedTest, Report } from '../dist/lib/types';
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { formatMarkdown, formatJson, formatText } = require('../lib/format');
-const { writeReports } = require('../lib/outputs');
-const { resolveOptions } = require('../lib/options');
-const { main } = require('../bin/stale-skips');
-const { DEAD } = require('./helpers/env');
-
-function sampleReport(extra = {}) {
+// Hand-written in an older shape (no resolved_not_fixed, no origin), which the formatters still read.
+function sampleReport(extra: object = {}): Report {
   return {
     tool: 'stale-skips',
     version: 1,
@@ -33,7 +34,7 @@ function sampleReport(extra = {}) {
       { bucket: 'untracked', file: 'tests/mobile/b.spec.ts', line: 2, title: 'b', kind: 'skip', refs: [], allowed: true },
     ],
     ...extra,
-  };
+  } as unknown as Report;
 }
 
 test('markdown: counts, one table per bucket, blocked folded away', () => {
@@ -60,7 +61,7 @@ test('markdown: failures, an empty report and maxLines', () => {
   assert.ok(!empty.includes('###'));
 
   const many = sampleReport();
-  many.tests = Array.from({ length: 5 }, (_, i) => ({ bucket: 'untracked', file: `t${i}.spec.ts`, line: 1, title: 't', kind: 'skip', refs: [] }));
+  many.tests = Array.from({ length: 5 }, (_, i) => ({ bucket: 'untracked', file: `t${i}.spec.ts`, line: 1, title: 't', kind: 'skip', refs: [] }) as unknown as MarkedTest);
   assert.match(formatMarkdown(many, { maxLines: 2 }), /\.\.\.and 3 more, in the JSON report\./);
   assert.match(formatText(many, { maxLines: 2 }), /\.\.\. and 3 more \(see the JSON report\)/);
 });
@@ -104,7 +105,7 @@ test('CLI: --json prints JSON, --markdown=file writes markdown', async (t) => {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'a.spec.js'), "test.skip('a', () => {});\nit.skip('b PROJ-1', () => {});\n");
   let out = '';
-  const io = { env: { GITHUB_API_URL: DEAD, LINEAR_API_URL: DEAD }, cwd: dir, stdout: { write: (s) => { out += s; } }, stderr: { write() {} } };
+  const io = { env: { GITHUB_API_URL: DEAD, LINEAR_API_URL: DEAD }, cwd: dir, stdout: { write: (s: string) => { out += s; } }, stderr: { write() {} } };
   assert.equal(await main(['--json', '--markdown=report.md', '--no-cache'], io), 0);
   const json = JSON.parse(out);
   assert.equal(json.mode, 'scan');
@@ -121,12 +122,12 @@ test('CLI: --json prints JSON, --markdown=file writes markdown', async (t) => {
 test('includeTitles: titles stay out of a public repository step summary unless asked for', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-titles-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const event = (isPrivate) => {
+  const event = (isPrivate: boolean) => {
     const f = path.join(dir, `event-${isPrivate}.json`);
     fs.writeFileSync(f, JSON.stringify({ repository: { private: isPrivate } }));
     return f;
   };
-  const run = (options, eventPath) => {
+  const run = (options: object, eventPath: string | undefined) => {
     const summary = path.join(dir, 'summary.md');
     fs.writeFileSync(summary, '');
     const config = resolveOptions({ outputDir: 'out', cwd: dir, cacheTtl: 0, ...options }, {});
@@ -151,19 +152,19 @@ test('includeTitles: titles stay out of a public repository step summary unless 
 
   const none = run({ includeTitles: false }, event(true));
   for (const text of Object.values(none)) assert.doesNotMatch(text, /Totals/);
+  // @ts-expect-error not a boolean
   assert.throws(() => resolveOptions({ includeTitles: 'no' }, {}), /includeTitles must be true or false/);
 });
 
 test('CLI --no-titles leaves issue titles out of what it prints', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-cli-titles-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const { startMock } = require('./helpers/mock-server');
   const gh = await startMock(() => ({ status: 200, json: { state: 'closed', state_reason: 'completed', title: 'Secret roadmap item' } }));
   t.after(() => gh.close());
   fs.writeFileSync(path.join(dir, 'a.spec.js'), "test.skip(true, 'example/repo#3');\n");
-  const run = async (extra) => {
+  const run = async (extra: string[]) => {
     let out = '';
-    const io = { env: { GITHUB_API_URL: gh.url, LINEAR_API_URL: DEAD }, cwd: dir, stdout: { write: (s) => { out += s; } }, stderr: { write() {} } };
+    const io = { env: { GITHUB_API_URL: gh.url, LINEAR_API_URL: DEAD }, cwd: dir, stdout: { write: (s: string) => { out += s; } }, stderr: { write() {} } };
     await main(['--no-cache', ...extra], io);
     return out;
   };

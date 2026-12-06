@@ -1,15 +1,15 @@
-'use strict';
+import test = require('node:test');
+import assert = require('node:assert/strict');
+import type { IssueRef } from '../dist/lib/types';
+import fs = require('node:fs');
+import os = require('node:os');
+import path = require('node:path');
+import { Cache, defaultCacheFile } from '../dist/lib/cache';
+import { lookupAll, createProviders } from '../dist/lib/lookup';
+import { startMock } from './helpers/mock-server';
+import linear = require('../dist/lib/providers/linear');
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { Cache, defaultCacheFile } = require('../lib/cache');
-const { lookupAll, createProviders } = require('../lib/lookup');
-const { startMock } = require('./helpers/mock-server');
-
-function tmpFile(t) {
+function tmpFile(t: test.TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-cache-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return path.join(dir, 'nested', 'issues.json');
@@ -57,19 +57,19 @@ test('a rerun is answered from the cache; errors are not cached', async (t) => {
   t.after(() => server.close());
   const file = tmpFile(t);
   const providers = createProviders({ JIRA_BASE_URL: server.url, JIRA_PAT: 'pat' });
-  const refs = [{ provider: 'jira', key: 'PROJ-1' }, { provider: 'jira', key: 'PROJ-2' }];
+  const refs: IssueRef[] = [{ provider: 'jira', key: 'PROJ-1' }, { provider: 'jira', key: 'PROJ-2' }];
 
   const first = new Cache({ file, ttl: 60_000 });
   const r1 = await lookupAll(refs, { providers, cache: first });
   first.save();
-  assert.equal(r1.get('jira:PROJ-1').cached, false);
+  assert.equal(r1.get('jira:PROJ-1')!.cached, false);
   assert.equal(server.requests.length, 2);
 
   const second = new Cache({ file, ttl: 60_000 });
   const r2 = await lookupAll(refs, { providers, cache: second });
-  assert.equal(r2.get('jira:PROJ-1').cached, true);
-  assert.equal(r2.get('jira:PROJ-1').done, true);
-  assert.equal(r2.get('jira:PROJ-2').error.kind, 'not_found');
+  assert.equal(r2.get('jira:PROJ-1')!.cached, true);
+  assert.equal(r2.get('jira:PROJ-1')!.done, true);
+  assert.equal(r2.get('jira:PROJ-2')!.error!.kind, 'not_found');
   assert.equal(server.requests.length, 3, 'only the failed lookup is asked again');
   assert.ok(!fs.readFileSync(file, 'utf8').includes('pat'), 'no credentials in the cache');
 });
@@ -79,24 +79,24 @@ test('the cache keeps the raw answer, so a new doneStatuses applies to cached is
   t.after(() => server.close());
   const file = tmpFile(t);
   const providers = createProviders({ JIRA_BASE_URL: server.url, JIRA_PAT: 'pat' });
-  const refs = [{ provider: 'jira', key: 'PROJ-1' }];
+  const refs: IssueRef[] = [{ provider: 'jira', key: 'PROJ-1' }];
 
   const first = new Cache({ file, ttl: 60_000 });
   const r1 = await lookupAll(refs, { providers, cache: first });
   first.save();
-  assert.equal(r1.get('jira:PROJ-1').done, false);
+  assert.equal(r1.get('jira:PROJ-1')!.done, false);
 
   const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const entry = Object.values(stored.entries)[0].result;
+  const entry = (Object.values(stored.entries)[0] as { result: object }).result;
   assert.deepEqual(entry, { status: 'Shipped', category: 'indeterminate', resolution: 'Duplicate', title: 's', url: `${server.url}/browse/PROJ-1` });
   assert.equal('done' in entry, false, 'done is never cached');
 
   const second = new Cache({ file, ttl: 60_000 });
   const r2 = await lookupAll(refs, { providers, cache: second, doneStatuses: { jira: new Set(['shipped']) } });
-  assert.equal(r2.get('jira:PROJ-1').cached, true);
-  assert.equal(r2.get('jira:PROJ-1').notFixed, true, 'Duplicate is not a fix');
+  assert.equal(r2.get('jira:PROJ-1')!.cached, true);
+  assert.equal(r2.get('jira:PROJ-1')!.notFixed, true, 'Duplicate is not a fix');
   const r3 = await lookupAll(refs, { providers, cache: second, doneStatuses: { jira: new Set(['shipped']) }, notFixedResolutions: new Set(['nothing']) });
-  assert.equal(r3.get('jira:PROJ-1').done, true);
+  assert.equal(r3.get('jira:PROJ-1')!.done, true);
   assert.equal(server.requests.length, 1, 'both later runs came from the cache');
 });
 
@@ -134,8 +134,7 @@ test('the cache folder is created private, and refused when it is not ours', (t)
 });
 
 test('Linear cache identity: one per API key, without the key in it', () => {
-  const linear = require('../lib/providers/linear');
-  const a = linear.create({ LINEAR_API_KEY: 'lin-key-workspace-a' }).identity;
+  const a = linear.create({ LINEAR_API_KEY: 'lin-key-workspace-a' }).identity!;
   const b = linear.create({ LINEAR_API_KEY: 'lin-key-workspace-b' }).identity;
   assert.notEqual(a, b);
   assert.ok(a.startsWith('https://api.linear.app/graphql#'));

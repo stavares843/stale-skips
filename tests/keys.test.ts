@@ -1,10 +1,9 @@
-'use strict';
+import test = require('node:test');
+import assert = require('node:assert/strict');
+import { extractRefs, refsFromTag, refId, refLabel } from '../dist/lib/keys';
+import { resolveOptions } from '../dist/lib/options';
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { extractRefs, refsFromTag, refId, refLabel } = require('../lib/keys');
-
-const ids = (text, opts) => extractRefs(text, opts).map(refId);
+const ids = (text: string, opts?: Parameters<typeof extractRefs>[1]) => extractRefs(text, opts).map(refId);
 
 test('finds Jira and Linear style keys in prose', () => {
   assert.deepEqual(ids('blocked by PROJ-123 until the fix ships'), ['key:PROJ-123']);
@@ -30,6 +29,7 @@ test('projects is an allow-list, and accepts a prefix that is otherwise ignored'
   assert.deepEqual(ids('PROJ-1 OTHER-2', { projects: ['PROJ'] }), ['key:PROJ-1']);
   assert.deepEqual(ids('ISO-9 tracks the ISO work', { projects: ['ISO'] }), ['key:ISO-9']);
   assert.deepEqual(ids('TICKET-1 PROJ-2', { ignorePrefixes: ['TICKET'] }), ['key:PROJ-2']);
+  // @ts-expect-error a string where a list belongs
   assert.throws(() => extractRefs('x', { projects: 'PROJ' }), /projects must be an array/);
 });
 
@@ -76,7 +76,7 @@ test('an HTML entity is not an issue, even with bare numbers on', () => {
 
 test('a comment never gives a bare #N, only owner/repo#N, GH-N and URLs', () => {
   const opts = { githubRepo: 'example/app' };
-  const fromComment = (text) => extractRefs(text, opts, { comment: true }).map(refId);
+  const fromComment = (text: string) => extractRefs(text, opts, { comment: true }).map(refId);
   assert.deepEqual(fromComment('step #4, see #5, issue #6, #7'), []);
   assert.deepEqual(fromComment('example/repo#8 and https://github.com/example/repo/issues/9 and GH-3'),
     ['github:example/repo#9', 'github:example/repo#8', 'github:example/app#3']);
@@ -119,7 +119,6 @@ test('nothing in, nothing out', () => {
 });
 
 test('resolveOptions: GITHUB_REPOSITORY is a default repository, not a licence for bare numbers', () => {
-  const { resolveOptions } = require('../lib/options');
   const fromEnv = resolveOptions({ cacheTtl: 0 }, { GITHUB_REPOSITORY: 'example/env' });
   assert.equal(fromEnv.githubRepo, 'example/env');
   assert.deepEqual(ids('shard #2', fromEnv.keys), []);

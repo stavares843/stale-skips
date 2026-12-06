@@ -1,24 +1,22 @@
-'use strict';
+import test = require('node:test');
+import assert = require('node:assert/strict');
+import fs = require('node:fs');
+import os = require('node:os');
+import path = require('node:path');
+import { main } from '../dist/bin/stale-skips';
+import { startMock } from './helpers/mock-server';
+import { DEAD } from './helpers/env';
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { main } = require('../bin/stale-skips');
-const { startMock } = require('./helpers/mock-server');
-const { DEAD } = require('./helpers/env');
-
-const FIXTURES = path.join(__dirname, 'fixtures', 'scan');
+const FIXTURES = path.join(__dirname, '..', 'tests', 'fixtures', 'scan');
 
 function capture() {
   let text = '';
-  return { write: (s) => { text += s; }, get text() { return text; } };
+  return { write: (s: string) => { text += s; }, get text() { return text; } };
 }
 
-async function mockServices(t) {
+async function mockServices(t: test.TestContext) {
   const jira = await startMock((req) => {
-    const key = decodeURIComponent(req.path.split('/').pop());
+    const key = decodeURIComponent(req.path.split('/').pop()!);
     const done = ['PROJ-1', 'PROJ-41', 'ENG-30'].includes(key);
     return { status: 200, json: { fields: { summary: `About ${key}`, status: { name: done ? 'Done' : 'To Do', statusCategory: { key: done ? 'done' : 'new' } } } } };
   });
@@ -31,7 +29,7 @@ async function mockServices(t) {
   };
 }
 
-async function run(argv, env, cwd = FIXTURES) {
+async function run(argv: string[], env: Record<string, string | undefined>, cwd = FIXTURES) {
   const stdout = capture();
   const stderr = capture();
   const code = await main(argv, { env, cwd, stdout, stderr });

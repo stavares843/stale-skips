@@ -6,3 +6,4 @@ playwright-report/
 blob-report/
 stale-skips-report/
 dist/
+build-tests/

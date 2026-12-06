@@ -1,23 +1,22 @@
-'use strict';
-
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const Reporter = require('../lib');
-const { makeTest, runReporter } = require('./helpers/fake-playwright');
-const { startMock } = require('./helpers/mock-server');
-const { isolateEnv } = require('./helpers/env');
+import test = require('node:test');
+import assert = require('node:assert/strict');
+import Reporter = require('../dist/lib');
+import { makeTest, runReporter } from './helpers/fake-playwright';
+import type { FakeTest } from './helpers/fake-playwright';
+import { startMock } from './helpers/mock-server';
+import { isolateEnv } from './helpers/env';
 
 isolateEnv();
 
-const STATUS = {
+const STATUS: Record<string, string[]> = {
   'PROJ-1': ['Done', 'done'],
   'PROJ-2': ['In Progress', 'indeterminate'],
   'PROJ-3': ['Closed', 'done'],
 };
 
-async function setup(t) {
+async function setup(t: test.TestContext) {
   const jira = await startMock((req) => {
-    const key = decodeURIComponent(req.path.split('/').pop());
+    const key = decodeURIComponent(req.path.split('/').pop()!);
     const s = STATUS[key];
     if (!s) return { status: 404, json: { errorMessages: ['Issue does not exist'] } };
     return { status: 200, json: { key, fields: { summary: `Summary of ${key}`, status: { name: s[0], statusCategory: { key: s[1] } } } } };
@@ -29,13 +28,13 @@ async function setup(t) {
     delete process.env.JIRA_BASE_URL;
     delete process.env.JIRA_PAT;
   });
-  const lines = [];
-  t.mock.method(console, 'log', (m) => lines.push(String(m)));
-  t.mock.method(console, 'warn', (m) => lines.push(String(m)));
+  const lines: string[] = [];
+  t.mock.method(console, 'log', (m: unknown) => lines.push(String(m)));
+  t.mock.method(console, 'warn', (m: unknown) => lines.push(String(m)));
   return { jira, output: () => lines.join('\n') };
 }
 
-const loc = (line) => ({ file: '/x/checkout.spec.ts', line, column: 3 });
+const loc = (line: number) => ({ file: '/x/checkout.spec.ts', line, column: 3 });
 
 test('buckets the markers of a run and prints a summary', async (t) => {
   const { jira, output } = await setup(t);
@@ -51,7 +50,7 @@ test('buckets the markers of a run and prints a summary', async (t) => {
   ];
   const result = await runReporter(reporter, tests);
   assert.equal(result, undefined, 'failOn is empty by default');
-  const r = reporter.report;
+  const r = reporter.report!;
   assert.equal(r.mode, 'run');
   assert.deepEqual(Object.fromEntries(r.tests.map((x) => [x.title, x.bucket])), {
     'applies a discount': 'stale',
@@ -60,7 +59,7 @@ test('buckets the markers of a run and prints a summary', async (t) => {
     'on webkit only': 'untracked',
     gone: 'unknown',
   });
-  assert.equal(r.tests.find((x) => x.title === 'applies a discount').markerLine, 11);
+  assert.equal(r.tests.find((x) => x.title === 'applies a discount')!.markerLine, 11);
   assert.equal(jira.requests.length, 4, 'one lookup per unique issue');
   const out = output();
   assert.match(out, /stale-skips: 5 marked tests, 4 issues checked/);
@@ -83,9 +82,9 @@ test('list mode: tests without results, deduplicated across projects', async (t)
   const reporter = new Reporter({ cacheTtl: 0, outputDir: false, scanSources: false });
   const a = { title: 'a', annotations: [{ type: 'skip', description: 'PROJ-2' }] };
   await runReporter(reporter, [makeTest({ ...a, project: 'chromium' }), makeTest({ ...a, project: 'firefox' })]);
-  assert.equal(reporter.report.mode, 'list');
-  assert.equal(reporter.report.tests.length, 1);
-  assert.deepEqual(reporter.report.tests[0].projects, ['chromium', 'firefox']);
+  assert.equal(reporter.report!.mode, 'list');
+  assert.equal(reporter.report!.tests.length, 1);
+  assert.deepEqual(reporter.report!.tests[0].projects, ['chromium', 'firefox']);
   assert.equal(jira.requests.length, 1);
 });
 
@@ -106,7 +105,9 @@ test('a shard says so in the summary', async (t) => {
 });
 
 test('bad options throw at construction', () => {
+  // @ts-expect-error not a bucket
   assert.throws(() => new Reporter({ failOn: 'everything' }), /failOn/);
+  // @ts-expect-error credentials are never options
   assert.throws(() => new Reporter({ token: 'x' }), /must not be passed as an option/);
 });
 
@@ -118,7 +119,7 @@ test('only skip, fixme and fail are markers; a title key is a fallback only', as
     makeTest({ title: 'covers PROJ-2', line: 20, annotations: [{ type: 'skip', description: 'blocked by PROJ-1' }] }),
     makeTest({ title: 'title only PROJ-3', line: 30, annotations: [{ type: 'skip' }] }),
   ]);
-  assert.deepEqual(reporter.report.tests.map((x) => [x.title, x.refs]), [
+  assert.deepEqual(reporter.report!.tests.map((x) => [x.title, x.refs]), [
     ['covers PROJ-2', ['jira:PROJ-1']],
     ['title only PROJ-3', ['jira:PROJ-3']],
   ]);
@@ -126,7 +127,8 @@ test('only skip, fixme and fail are markers; a title key is a fallback only', as
 
 test('an internal error fails the run only with failOnLookupError', async (t) => {
   await setup(t);
-  const broken = [{ title: 'x', annotations: [{ type: 'skip' }], results: [], titlePath: () => { throw new Error('boom'); } }];
+  // A test whose titlePath throws, cast past the fake's shape.
+  const broken = [{ title: 'x', annotations: [{ type: 'skip' }], results: [], titlePath: () => { throw new Error('boom'); } }] as unknown as FakeTest[];
   assert.equal(await runReporter(new Reporter({ cacheTtl: 0, outputDir: false, scanSources: false }), broken), undefined);
   assert.deepEqual(await runReporter(new Reporter({ cacheTtl: 0, outputDir: false, scanSources: false, failOnLookupError: true }), broken), { status: 'failed' });
 });

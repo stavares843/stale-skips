@@ -1,22 +1,21 @@
-'use strict';
-
-// Runs real Playwright (chromium) on tests/playwright/skips.pw.js with this
+// Runs real Playwright (chromium) on tests/playwright/skips.pw.ts with this
 // reporter, against a local mock Jira and GitHub. Nothing leaves the machine.
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { spawn } = require('node:child_process');
-const { startMock } = require('./helpers/mock-server');
-const { cleanEnv } = require('./helpers/env');
+import test = require('node:test');
+import assert = require('node:assert/strict');
+import fs = require('node:fs');
+import os = require('node:os');
+import path = require('node:path');
+import { spawn } from 'node:child_process';
+import { startMock } from './helpers/mock-server';
+import { cleanEnv } from './helpers/env';
+import type { Report } from '../dist/lib/types';
 
-const JIRA = { 'PROJ-1': ['Done', 'done'], 'PROJ-2': ['In Progress', 'indeterminate'], 'PROJ-3': ['Done', 'done'] };
+const JIRA: Record<string, string[]> = { 'PROJ-1': ['Done', 'done'], 'PROJ-2': ['In Progress', 'indeterminate'], 'PROJ-3': ['Done', 'done'] };
 
-function runPlaywright(env, args = []) {
+function runPlaywright(env: Record<string, string | undefined>, args: string[] = []): Promise<{ code: number | null; output: string }> {
   const cli = require.resolve('@playwright/test/cli');
-  const config = path.join(__dirname, 'playwright', 'playwright.config.js');
+  const config = path.join(__dirname, '..', 'tests', 'playwright', 'playwright.config.ts');
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [cli, 'test', '-c', config, ...args], { env, cwd: path.join(__dirname, '..') });
     let output = '';
@@ -27,9 +26,9 @@ function runPlaywright(env, args = []) {
   });
 }
 
-async function setup(t, options = {}) {
+async function setup(t: test.TestContext, options = {}) {
   const jira = await startMock((req) => {
-    const key = decodeURIComponent(req.path.split('/').pop());
+    const key = decodeURIComponent(req.path.split('/').pop()!);
     const s = JIRA[key];
     if (!s) return { status: 404, json: { errorMessages: ['Issue does not exist or you do not have permission to see it.'] } };
     return { status: 200, json: { key, fields: { summary: `About ${key}`, status: { name: s[0], statusCategory: { key: s[1] } } } } };
@@ -48,11 +47,11 @@ async function setup(t, options = {}) {
     PW_OUTPUT_DIR: path.join(dir, 'test-results'),
     STALE_SKIPS_TEST_OPTIONS: JSON.stringify({ cacheTtl: 0, outputDir: path.join(dir, 'report'), ...options }),
   });
-  const readReport = (name = 'stale-skips.json') => JSON.parse(fs.readFileSync(path.join(dir, 'report', name), 'utf8'));
+  const readReport = (name = 'stale-skips.json'): Report => JSON.parse(fs.readFileSync(path.join(dir, 'report', name), 'utf8'));
   return { jira, github, env, readReport };
 }
 
-const buckets = (report) => Object.fromEntries(report.tests.map((t) => [t.title, t.bucket]));
+const buckets = (report: Report) => Object.fromEntries(report.tests.map((t) => [t.title, t.bucket]));
 
 const EXPECTED = {
   'static fixme, waiting on PROJ-1': 'stale',
@@ -80,8 +79,8 @@ test('a real run: every marker bucketed, failOn stale fails the run', { timeout:
   assert.deepEqual(buckets(report), EXPECTED);
   // The describe-level skip names no issue; the comment above it does.
   const inner = report.tests.find((x) => x.title === 'suite › inner');
-  assert.deepEqual(inner.refs, ['github:example/repo#7']);
-  assert.equal(report.issues.find((i) => i.id === 'github:example/repo#7').resolution, 'not_planned');
+  assert.deepEqual(inner!.refs, ['github:example/repo#7']);
+  assert.equal(report.issues.find((i) => i.id === 'github:example/repo#7')!.resolution, 'not_planned');
   assert.equal(new Set(jira.requests.map((r) => r.path)).size, jira.requests.length, 'each issue looked up once');
 });
 
@@ -100,7 +99,7 @@ test('list mode: nothing runs, runtime skips are found by reading the files', { 
   assert.equal(origins['runtime skip'], 'scan');
   assert.equal(origins['known bug'], 'scan');
   // A skip found in a test body is reported at the test, as in a real run.
-  const lines = (r) => Object.fromEntries(r.tests.map((x) => [x.title, x.line]));
+  const lines = (r: Report) => Object.fromEntries(r.tests.map((x) => [x.title, x.line]));
   assert.deepEqual(lines(report)['runtime skip'], 12);
 });
 
@@ -134,7 +133,7 @@ test('a mock that is down: the run still passes, and says why', { timeout: 180_0
   assert.equal(report.counts.stale, 0);
   // Each provider's first wave fails on its own; anything after it is not sent.
   assert.ok(report.issues.length > 0);
-  assert.ok(report.issues.every((i) => i.error && ['network', 'not_sent'].includes(i.error.kind)));
+  assert.ok(report.issues.every((i) => i.error && ['network', 'not_sent'].includes(i.error!.kind)));
 });
 
 const SCOPING = {
@@ -147,14 +146,14 @@ const SCOPING = {
 for (const args of [[], ['--list']]) {
   test(`comments inside a test or describe body are not the blocker (${args.length ? 'list' : 'run'} mode)`, { timeout: 180_000 }, async (t) => {
     const { env, readReport } = await setup(t);
-    env.PW_TEST_MATCH = 'scoping.pw.js';
+    env.PW_TEST_MATCH = 'scoping.pw.ts';
     const { code, output } = await runPlaywright(env, args);
     assert.equal(code, 0, output);
     const report = readReport();
     assert.deepEqual(buckets(report), SCOPING);
     // A comment above the call comes before the title: the title names the
     // ticket the test covers, the comment the one blocking it.
-    assert.deepEqual(report.tests.find((x) => x.title === 'covers PROJ-2').refs, ['jira:PROJ-1']);
+    assert.deepEqual(report.tests.find((x) => x.title === 'covers PROJ-2')!.refs, ['jira:PROJ-1']);
     assert.ok(!report.issues.some((i) => i.provider === 'github'), 'step #4 in a comment is not an issue');
   });
 }
@@ -168,9 +167,9 @@ const LISTMODE = {
 
 test('list mode reports the same tests as a real run, each once', { timeout: 180_000 }, async (t) => {
   const { env, readReport } = await setup(t);
-  env.PW_TEST_MATCH = 'listmode.pw.js';
-  const byMode = {};
-  for (const args of [[], ['--list']]) {
+  env.PW_TEST_MATCH = 'listmode.pw.ts';
+  const byMode: Record<string, unknown> = {};
+  for (const args of [[], ['--list']] as string[][]) {
     const { code, output } = await runPlaywright(env, args);
     assert.equal(code, 0, output);
     const report = readReport();

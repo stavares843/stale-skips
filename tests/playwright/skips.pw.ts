@@ -1,6 +1,6 @@
-// Used only by tests/playwright.test.js, which runs real Playwright on this
+// Used only by tests/playwright.test.ts, which runs real Playwright on this
 // file with the stale-skips reporter pointed at a local mock Jira and GitHub.
-const { test, expect } = require('@playwright/test');
+import { test, expect } from '@playwright/test';
 
 test('renders a page', async ({ page }) => {
   await page.setContent('<h1>checkout</h1>');

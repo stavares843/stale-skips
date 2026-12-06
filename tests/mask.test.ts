@@ -1,9 +1,14 @@
-'use strict';
-
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { mask } = require('../lib/mask');
-const { LookupError } = require('../lib/http');
+import test = require('node:test');
+import assert = require('node:assert/strict');
+import { mask } from '../dist/lib/mask';
+import { LookupError, httpError } from '../dist/lib/http';
+import fs = require('node:fs');
+import os = require('node:os');
+import path = require('node:path');
+import { formatText, formatMarkdown, formatJson } from '../dist/lib/format';
+import { analyze } from '../dist/lib/analyze';
+import { resolveOptions } from '../dist/lib/options';
+import { startMock } from './helpers/mock-server';
 
 test('masks every credential variable, and the Basic form of the Jira token', () => {
   const env = {
@@ -41,16 +46,9 @@ test('LookupError messages are masked', () => {
 });
 
 test('an injected env is masked everywhere, not only process.env', async (t) => {
-  const fs = require('node:fs');
-  const os = require('node:os');
-  const path = require('node:path');
-  const { formatText, formatMarkdown, formatJson } = require('../lib/format');
-  const { analyze } = require('../lib/analyze');
-  const { resolveOptions } = require('../lib/options');
-  const { startMock } = require('./helpers/mock-server');
   const secret = 'injected-pat-0451';
   assert.equal(process.env.JIRA_PAT, undefined);
-  const env = { JIRA_PAT: secret, GITHUB_API_URL: 'http://127.0.0.1:9', LINEAR_API_URL: 'http://127.0.0.1:9' };
+  const env: Record<string, string> = { JIRA_PAT: secret, GITHUB_API_URL: 'http://127.0.0.1:9', LINEAR_API_URL: 'http://127.0.0.1:9' };
 
   assert.equal(new LookupError('http', `x ${secret}`, { env }).message, 'x ***');
 
@@ -65,8 +63,8 @@ test('an injected env is masked everywhere, not only process.env', async (t) => 
   fs.writeFileSync(cacheFile, `${secret} not json`);
 
   const config = resolveOptions({ cacheFile, cacheTtl: 60_000 }, env);
-  const report = await analyze([{ file: 'a', line: 1, title: 't', kind: 'skip', rawRefs: [{ key: 'PROJ-1' }] }], config, { env });
-  assert.match(report.issues[0].error.message, /no issue for \*\*\*/);
+  const report = await analyze([{ file: 'a', line: 1, title: 't', kind: 'skip', rawRefs: [{ key: 'PROJ-1' }], origin: 'scan' }], config, { env });
+  assert.match(report.issues[0].error!.message, /no issue for \*\*\*/);
   assert.ok(report.notes.some((n) => /cache file ignored/.test(n)));
   assert.ok(!JSON.stringify(report).includes(secret), 'nothing in the report object');
 
@@ -77,27 +75,19 @@ test('an injected env is masked everywhere, not only process.env', async (t) => 
 });
 
 test('a secret quoted in a note is masked in the report object', async (t) => {
-  // The cache test above cannot show this: Node shortens the JSON parse
-  // error to its first ten characters, so the token never reaches the note.
-  // A cache path through a file named after the token puts it in the note
-  // whole: "cache not used: <dir> is not a folder".
-  const fs = require('node:fs');
-  const os = require('node:os');
-  const path = require('node:path');
-  const { analyze } = require('../lib/analyze');
-  const { resolveOptions } = require('../lib/options');
+  // Node cuts a JSON parse error short, so here the token reaches the note
+  // through the path instead: a file named after it in place of the folder.
   const secret = 'note-secret-pat-7712';
-  const env = { JIRA_PAT: secret, GITHUB_API_URL: 'http://127.0.0.1:9', LINEAR_API_URL: 'http://127.0.0.1:9' };
+  const env: Record<string, string> = { JIRA_PAT: secret, GITHUB_API_URL: 'http://127.0.0.1:9', LINEAR_API_URL: 'http://127.0.0.1:9' };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-mask-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const notAFolder = path.join(dir, secret);
   fs.writeFileSync(notAFolder, '');
-  const { startMock } = require('./helpers/mock-server');
   const jira = await startMock(() => ({ status: 404, json: {} }));
   t.after(() => jira.close());
   env.JIRA_BASE_URL = jira.url;
   const config = resolveOptions({ cacheFile: path.join(notAFolder, 'issues.json'), cacheTtl: 60_000 }, env);
-  const report = await analyze([{ file: 'a', line: 1, title: 't', kind: 'skip', rawRefs: [{ key: 'PROJ-1' }] }], config, { env });
+  const report = await analyze([{ file: 'a', line: 1, title: 't', kind: 'skip', rawRefs: [{ key: 'PROJ-1' }], origin: 'scan' }], config, { env });
   const note = report.notes.find((n) => /is not a folder/.test(n));
   assert.ok(note, `a cache note: ${JSON.stringify(report.notes)}`);
   assert.ok(note.includes('***'), note);
@@ -105,7 +95,6 @@ test('a secret quoted in a note is masked in the report object', async (t) => {
 });
 
 test('a 410 is not_found, like a 404', () => {
-  const { httpError } = require('../lib/http');
   assert.equal(httpError('x', { status: 410 }).kind, 'not_found');
   assert.equal(httpError('x', { status: 404 }).kind, 'not_found');
   assert.equal(httpError('x', { status: 418 }).kind, 'http');
