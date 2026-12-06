@@ -11,7 +11,7 @@ inputs:
     required: false
     default: '.'
   fail-on:
-    description: Fail the step on any of stale, untracked, unknown (comma separated). Default is to only report.
+    description: Fail the step on any of stale, resolved_not_fixed, untracked, unknown (comma separated). Default is to only report.
     required: false
     default: ''
   allow-untracked:
@@ -51,6 +51,9 @@ outputs:
   stale:
     description: Number of stale skips.
     value: ${{ steps.check.outputs.stale }}
+  resolved_not_fixed:
+    description: Number of skips whose issue was closed without a fix (Won't Do, not planned, canceled, an unmerged pull request).
+    value: ${{ steps.check.outputs.resolved_not_fixed }}
   untracked:
     description: Number of skips with no issue reference.
     value: ${{ steps.check.outputs.untracked }}
@@ -94,6 +97,6 @@ runs:
         code=0
         node "$ACTION_PATH/bin/stale-skips.js" "${args[@]}" ${extra[@]+"${extra[@]}"} --json="$report" || code=$?
         if [ -f "$report" ]; then
-          node -e 'const c = require(process.argv[1]).counts; for (const k of ["stale", "untracked", "unknown", "blocked"]) console.log(`${k}=${c[k]}`);' "$report" >> "$GITHUB_OUTPUT"
+          node -e 'const c = require(process.argv[1]).counts; for (const k of ["stale", "resolved_not_fixed", "untracked", "unknown", "blocked"]) console.log(`${k}=${c[k]}`);' "$report" >> "$GITHUB_OUTPUT"
         fi
         exit "$code"

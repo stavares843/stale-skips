@@ -38,26 +38,26 @@ test('sends the key and the identifier, reads the state type', async (t) => {
   const server = await mockLinear(t);
   const p = linear.create({ LINEAR_API_KEY: 'lin-key', LINEAR_API_URL: `${server.url}/graphql` });
   const done = await p.lookup({ key: 'ENG-1' }, ctx);
-  assert.deepEqual(done, { status: 'Done', done: true, resolution: 'completed', title: 'Login', url: 'https://linear.app/example/issue/ENG-1/login' });
+  assert.deepEqual(done, { status: 'Done', type: 'completed', title: 'Login', url: 'https://linear.app/example/issue/ENG-1/login' });
+  assert.deepEqual(p.judge(done), { done: true, notFixed: false, resolution: 'completed' });
   assert.equal(server.requests[0].headers.authorization, 'lin-key');
   const body = JSON.parse(server.requests[0].body);
   assert.deepEqual(body.variables, { id: 'ENG-1' });
   assert.match(body.query, /state \{ name type \}/);
 
-  const open = await p.lookup({ key: 'ENG-2' }, ctx);
+  const open = p.judge(await p.lookup({ key: 'ENG-2' }, ctx));
   assert.equal(open.done, false);
   assert.equal(open.resolution, undefined);
-  const canceled = await p.lookup({ key: 'ENG-3' }, ctx);
-  assert.equal(canceled.done, true);
-  assert.equal(canceled.resolution, 'canceled');
+  const canceled = p.judge(await p.lookup({ key: 'ENG-3' }, ctx));
+  assert.deepEqual(canceled, { done: false, notFixed: true, resolution: 'canceled' }, 'canceled is closed without a fix');
 });
 
 test('doneStatuses replaces the state type', async (t) => {
   const server = await mockLinear(t);
   const p = linear.create({ LINEAR_API_KEY: 'k', LINEAR_API_URL: `${server.url}/graphql` });
   const doneStatuses = new Set(['in review']);
-  assert.equal((await p.lookup({ key: 'ENG-2' }, { ...ctx, doneStatuses })).done, true);
-  assert.equal((await p.lookup({ key: 'ENG-3' }, { ...ctx, doneStatuses })).done, false);
+  assert.equal(p.judge(await p.lookup({ key: 'ENG-2' }, ctx), { doneStatuses }).done, true);
+  assert.equal(p.judge(await p.lookup({ key: 'ENG-3' }, ctx), { doneStatuses }).done, false);
 });
 
 test('not found and no access are told apart', async (t) => {

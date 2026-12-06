@@ -31,6 +31,8 @@ Options:
   --jira-projects <list>     key prefixes that are Jira projects
   --github-repo <owner/repo> the repository for a bare #123 (default $GITHUB_REPOSITORY)
   --done-statuses <list>     status names that count as resolved, replacing the defaults
+  --not-fixed-resolutions <list>
+                             Jira resolutions that close an issue without a fix
   --jira-api-version <2|3>   Jira REST API version (default 2)
   --timeout <ms>             per request (default 10000)
   --total-timeout <ms>       for all lookups together (default 30000)
@@ -54,6 +56,7 @@ const LIST_FLAGS = {
   '--linear-teams': 'linearTeams',
   '--jira-projects': 'jiraProjects',
   '--done-statuses': 'doneStatuses',
+  '--not-fixed-resolutions': 'notFixedResolutions',
 };
 const NUMBER_FLAGS = {
   '--timeout': 'timeout',

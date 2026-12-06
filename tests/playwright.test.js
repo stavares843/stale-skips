@@ -58,7 +58,8 @@ const EXPECTED = {
   'static fixme, waiting on PROJ-1': 'stale',
   'runtime skip': 'blocked',
   'runtime skip, issue in an annotation': 'stale',
-  'suite › inner': 'stale',
+  // example/repo#7 was closed as not planned: a decision, not a re-enable.
+  'suite › inner': 'resolved_not_fixed',
   'no reason given': 'untracked',
   'known bug': 'unknown',
 };
@@ -70,7 +71,8 @@ test('a real run: every marker bucketed, failOn stale fails the run', { timeout:
   assert.match(output, /2 passed/);
   assert.match(output, /5 skipped/);
   assert.match(output, /stale-skips: 6 marked tests, 5 issues checked/);
-  assert.match(output, /failing the run: 3 stale skips/);
+  assert.match(output, /failing the run: 2 stale skips/);
+  assert.match(output, /RESOLVED_NOT_FIXED: the issue was closed without a fix, needs a decision\n.*suite › inner/);
   assert.ok(!output.includes('e2e-secret-token'));
 
   const report = readReport();

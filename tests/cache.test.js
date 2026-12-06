@@ -73,3 +73,36 @@ test('a rerun is answered from the cache; errors are not cached', async (t) => {
   assert.equal(server.requests.length, 3, 'only the failed lookup is asked again');
   assert.ok(!fs.readFileSync(file, 'utf8').includes('pat'), 'no credentials in the cache');
 });
+
+test('the cache keeps the raw answer, so a new doneStatuses applies to cached issues', async (t) => {
+  const server = await startMock(() => ({ status: 200, json: { fields: { summary: 's', status: { name: 'Shipped', statusCategory: { key: 'indeterminate' } }, resolution: { name: 'Duplicate' } } } }));
+  t.after(() => server.close());
+  const file = tmpFile(t);
+  const providers = createProviders({ JIRA_BASE_URL: server.url, JIRA_PAT: 'pat' });
+  const refs = [{ provider: 'jira', key: 'PROJ-1' }];
+
+  const first = new Cache({ file, ttl: 60_000 });
+  const r1 = await lookupAll(refs, { providers, cache: first });
+  first.save();
+  assert.equal(r1.get('jira:PROJ-1').done, false);
+
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const entry = Object.values(stored.entries)[0].result;
+  assert.deepEqual(entry, { status: 'Shipped', category: 'indeterminate', resolution: 'Duplicate', title: 's', url: `${server.url}/browse/PROJ-1` });
+  assert.equal('done' in entry, false, 'done is never cached');
+
+  const second = new Cache({ file, ttl: 60_000 });
+  const r2 = await lookupAll(refs, { providers, cache: second, doneStatuses: { jira: new Set(['shipped']) } });
+  assert.equal(r2.get('jira:PROJ-1').cached, true);
+  assert.equal(r2.get('jira:PROJ-1').notFixed, true, 'Duplicate is not a fix');
+  const r3 = await lookupAll(refs, { providers, cache: second, doneStatuses: { jira: new Set(['shipped']) }, notFixedResolutions: new Set(['nothing']) });
+  assert.equal(r3.get('jira:PROJ-1').done, true);
+  assert.equal(server.requests.length, 1, 'both later runs came from the cache');
+});
+
+test('a cache file of the old format is ignored', (t) => {
+  const file = tmpFile(t);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ version: 1, entries: { 'x|jira:PROJ-1': { at: Date.now(), result: { status: 'Done', done: true } } } }));
+  assert.equal(new Cache({ file, ttl: 60_000 }).get('x', 'jira:PROJ-1'), undefined);
+});

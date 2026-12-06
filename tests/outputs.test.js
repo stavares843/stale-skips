@@ -109,7 +109,7 @@ test('CLI: --json prints JSON, --markdown=file writes markdown', async (t) => {
   const json = JSON.parse(out);
   assert.equal(json.mode, 'scan');
   assert.equal(json.files, 1);
-  assert.deepEqual(json.counts, { total: 2, stale: 0, blocked: 0, untracked: 1, unknown: 1, allowedUntracked: 0 });
+  assert.deepEqual(json.counts, { total: 2, stale: 0, resolved_not_fixed: 0, blocked: 0, untracked: 1, unknown: 1, allowedUntracked: 0 });
   assert.match(fs.readFileSync(path.join(dir, 'report.md'), 'utf8'), /## stale-skips: no stale skips/);
 
   out = '';

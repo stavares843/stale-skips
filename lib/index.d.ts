@@ -1,8 +1,8 @@
 import type { FullConfig, FullResult, Reporter, Suite } from '@playwright/test/reporter';
 
 declare namespace StaleSkips {
-  type Bucket = 'stale' | 'blocked' | 'untracked' | 'unknown';
-  type FailOn = 'stale' | 'untracked' | 'unknown';
+  type Bucket = 'stale' | 'resolved_not_fixed' | 'blocked' | 'untracked' | 'unknown';
+  type FailOn = 'stale' | 'resolved_not_fixed' | 'untracked' | 'unknown';
   type ProviderName = 'jira' | 'linear' | 'github';
 
   /**
@@ -31,6 +31,8 @@ declare namespace StaleSkips {
     githubRepo?: string;
     /** Status names that count as resolved, replacing each provider's own notion. */
     doneStatuses?: string[] | Partial<Record<ProviderName, string[]>>;
+    /** Jira resolutions that close an issue without a fix. Default: Won't Do, Won't Fix, Duplicate, Cannot Reproduce, Incomplete, Declined, Rejected, Obsolete. */
+    notFixedResolutions?: string[];
     /** Jira REST API version. Default 2. */
     jiraApiVersion?: 2 | 3;
     /** Annotation types whose description names an issue. Default ['issue', 'jira', 'blocked-by', 'linear', 'github']. */
@@ -60,8 +62,11 @@ declare namespace StaleSkips {
     providerLabel: string;
     found: boolean;
     status?: string;
+    /** Resolved with a fix. */
     done?: boolean;
-    /** Jira resolution name, Linear 'completed' or 'canceled', GitHub state_reason. */
+    /** Resolved without a fix: Won't Do, Linear canceled, GitHub not_planned, a pull request closed unmerged. */
+    notFixed?: boolean;
+    /** Jira resolution name, Linear 'completed' or 'canceled', GitHub state_reason, 'merged' or 'closed-unmerged'. */
     resolution?: string;
     title?: string;
     url?: string;
@@ -97,7 +102,7 @@ declare namespace StaleSkips {
     generatedAt: string;
     mode: 'run' | 'list' | 'scan';
     shard?: { current: number; total: number };
-    counts: { total: number; stale: number; blocked: number; untracked: number; unknown: number; allowedUntracked: number };
+    counts: { total: number; stale: number; resolved_not_fixed: number; blocked: number; untracked: number; unknown: number; allowedUntracked: number };
     failures: string[];
     notes: string[];
     issues: Issue[];

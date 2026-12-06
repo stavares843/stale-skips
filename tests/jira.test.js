@@ -40,16 +40,17 @@ test('Cloud: Basic auth, v2 by default, done from the status category', async (t
   const server = await mockJira(t);
   const p = jira.create({ JIRA_BASE_URL: `${server.url}/`, JIRA_EMAIL: 'qa@example.com', JIRA_API_TOKEN: 'tok-123' });
   const r = await p.lookup({ key: 'PROJ-1' }, ctx);
-  assert.deepEqual(r, { status: 'Done', done: true, resolution: "Won't Do", title: 'Login fails', url: `${server.url}/browse/PROJ-1` });
+  assert.deepEqual(r, { status: 'Done', category: 'done', resolution: "Won't Do", title: 'Login fails', url: `${server.url}/browse/PROJ-1` });
+  assert.deepEqual(p.judge(r), { done: false, notFixed: true, resolution: "Won't Do" }, "Won't Do is closed without a fix");
   assert.equal(server.requests[0].path, '/rest/api/2/issue/PROJ-1');
   assert.equal(server.requests[0].query.get('fields'), 'status,resolution,summary');
   assert.equal(server.requests[0].headers.authorization, `Basic ${Buffer.from('qa@example.com:tok-123').toString('base64')}`);
 
   const open = await p.lookup({ key: 'PROJ-2' }, ctx);
-  assert.equal(open.done, false);
+  assert.equal(p.judge(open).done, false);
   assert.equal(open.status, 'In Progress');
   // A status of any name in the done category counts.
-  assert.equal((await p.lookup({ key: 'PROJ-3' }, ctx)).done, true);
+  assert.deepEqual(p.judge(await p.lookup({ key: 'PROJ-3' }, ctx)), { done: true, notFixed: false, resolution: undefined });
 });
 
 test('Data Center: Bearer PAT, and REST v3 when asked', async (t) => {
@@ -65,8 +66,8 @@ test('doneStatuses replaces the status category', async (t) => {
   const server = await mockJira(t);
   const p = jira.create({ JIRA_BASE_URL: server.url, JIRA_PAT: 'pat' });
   const doneStatuses = new Set(['in progress']);
-  assert.equal((await p.lookup({ key: 'PROJ-2' }, { ...ctx, doneStatuses })).done, true);
-  assert.equal((await p.lookup({ key: 'PROJ-1' }, { ...ctx, doneStatuses })).done, false);
+  assert.equal(p.judge(await p.lookup({ key: 'PROJ-2' }, ctx), { doneStatuses }).done, true);
+  assert.equal(p.judge(await p.lookup({ key: 'PROJ-1' }, ctx), { doneStatuses }).done, false);
 });
 
 test('not found and no access are told apart', async (t) => {
@@ -76,4 +77,18 @@ test('not found and no access are told apart', async (t) => {
   await assert.rejects(p.lookup({ key: 'PROJ-403' }, ctx), { kind: 'no_access' });
   const bad = jira.create({ JIRA_BASE_URL: server.url, JIRA_PAT: 'bad' });
   await assert.rejects(bad.lookup({ key: 'PROJ-1' }, ctx), { kind: 'no_access' });
+});
+
+test('resolutions: the not-fixed list is configurable, and an open issue has none', () => {
+  const { judge } = jira;
+  const done = (resolution) => ({ status: 'Done', category: 'done', resolution });
+  for (const r of ["Won't Do", "won't fix", 'Duplicate', 'Cannot Reproduce', 'Incomplete', 'Declined', 'Rejected', 'Obsolete']) {
+    assert.equal(judge(done(r)).notFixed, true, r);
+  }
+  assert.deepEqual(judge(done('Fixed')), { done: true, notFixed: false, resolution: 'Fixed' });
+  const custom = { notFixedResolutions: new Set(['abandoned']) };
+  assert.equal(judge(done('Abandoned'), custom).notFixed, true);
+  assert.equal(judge(done("Won't Do"), custom).done, true, 'the list replaces the defaults');
+  // A reopened issue can keep an old resolution; it is not reported while open.
+  assert.deepEqual(judge({ status: 'Reopened', category: 'indeterminate', resolution: 'Fixed' }), { done: false, notFixed: false, resolution: undefined });
 });

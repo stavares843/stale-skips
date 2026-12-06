@@ -8,11 +8,12 @@ reason at all are worse: nothing will ever tell anyone to look at them again.
 
 `stale-skips` reads every skipped, `fixme` and fail-marked test, finds the
 issue it names, asks Jira, Linear or GitHub whether that issue is resolved,
-and sorts the tests into four buckets:
+and sorts the tests into five buckets:
 
 | Bucket | Meaning | What to do |
 |---|---|---|
-| **STALE** | every issue the test names is resolved | turn the test back on |
+| **STALE** | every issue the test names is resolved with a fix | turn the test back on |
+| **RESOLVED_NOT_FIXED** | its issues are closed, at least one without a fix: Won't Do, Duplicate, Linear canceled, GitHub not planned or duplicate, a pull request closed without merging | decide: delete the test, rewrite it, or find the new blocker |
 | **BLOCKED** | at least one of its issues is still open | nothing, the skip is fine |
 | **UNTRACKED** | the skip names no issue | add one, or allow it |
 | **UNKNOWN** | the issue could not be checked: not found, no access, or the lookup failed | look at the note |
@@ -55,18 +56,21 @@ Set the credentials for your tracker in the environment (see
 ```
 stale-skips: 6 marked tests, 5 issues checked (2 from cache)
 
-  STALE      3
-  BLOCKED    1
-  UNTRACKED  1
-  UNKNOWN    1
+  STALE               2
+  RESOLVED_NOT_FIXED  1
+  BLOCKED             1
+  UNTRACKED           1
+  UNKNOWN             1
 
 STALE: the blocking issue is resolved, turn these back on
   tests/checkout.spec.ts:10  checkout › applies a discount code  [fixme]
-      PROJ-1  Done  "Discount codes are rejected on Safari"
+      PROJ-1  Done (Fixed)  "Discount codes are rejected on Safari"
+  tests/search.spec.ts:23  search › filters › by price  [skip]
+      example/repo#7  closed (completed)  "Price filter flakes"
+
+RESOLVED_NOT_FIXED: the issue was closed without a fix, needs a decision
   tests/checkout.spec.ts:16  checkout › pays with a saved card  [skip]
       PROJ-3  Done (Won't Do)  "Saved cards time out"
-  tests/search.spec.ts:23  search › filters › by price  [skip]
-      example/repo#7  closed (not_planned)  "Price filter flakes"
 
 UNKNOWN: the issue could not be checked
   tests/login.spec.ts:30  login › remembers the user  [fail]
@@ -80,13 +84,15 @@ BLOCKED: the issue is still open, the skip is fine
   tests/cart.spec.ts:12  cart › shows the total  [skip]
       PROJ-2  In Progress  "Totals ignore tax"
 
-stale-skips: failing the run: 3 stale skips: the blocking issue is resolved
+stale-skips: failing the run: 2 stale skips: the blocking issue is resolved
 
 stale-skips: reports written to stale-skips-report/stale-skips.json and stale-skips-report/stale-skips.md
 ```
 
-With `failOn: ['stale']` the run's exit code is 1 because of the three stale
-skips, even if every test passed. Without `failOn` it only reports.
+With `failOn: ['stale']` the run's exit code is 1 because of the two stale
+skips, even if every test passed. RESOLVED_NOT_FIXED is reported but does not
+count for `failOn: ['stale']`; add `'resolved_not_fixed'` to fail on it too.
+Without `failOn` it only reports.
 
 ### List mode
 
@@ -267,21 +273,25 @@ Credentials come from the environment and nowhere else.
 
 | Provider | Variables | Resolved when |
 |---|---|---|
-| Jira Cloud | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` (Basic auth) | the status category is `done` |
-| Jira Server / Data Center | `JIRA_BASE_URL`, `JIRA_PAT` (Bearer) | the status category is `done` |
-| Linear | `LINEAR_API_KEY`; `LINEAR_API_URL` to override the endpoint | the state type is `completed` or `canceled` |
-| GitHub Issues | `GITHUB_TOKEN` (optional for public repositories); `GITHUB_API_URL` for GitHub Enterprise | the issue is `closed` |
+| Jira Cloud | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` (Basic auth) | the status category is `done`; not fixed when the resolution is in `notFixedResolutions` |
+| Jira Server / Data Center | `JIRA_BASE_URL`, `JIRA_PAT` (Bearer) | the same |
+| Linear | `LINEAR_API_KEY`; `LINEAR_API_URL` to override the endpoint | the state type is `completed`; `canceled` is not fixed |
+| GitHub Issues | `GITHUB_TOKEN` (optional for public repositories); `GITHUB_API_URL` for GitHub Enterprise | the issue is `closed` as `completed`; `not_planned` and `duplicate` are not fixed |
 
 - **Jira** uses REST API v2 by default (`jiraApiVersion: 3` for v3) and reads
   the status category, which is what Jira itself uses for the green "Done"
   lozenge, so a workflow whose last status is called "Shipped" or "Released"
-  works without configuration. The resolution (`Won't Do`, `Duplicate`) is
-  shown next to the status.
-- **Linear** reports `completed` and `canceled` as different resolutions.
-- **GitHub** reports the `state_reason`: `completed` and `not_planned` are
-  shown apart, because a test blocked by an issue that was closed as not
-  planned needs a decision, not just a re-enable. Without `GITHUB_TOKEN` the
-  API allows 60 lookups an hour.
+  works without configuration. The resolution is shown next to the status,
+  and a resolution in `notFixedResolutions` puts the test in
+  RESOLVED_NOT_FIXED. The default list is `Won't Do`, `Won't Fix`,
+  `Duplicate`, `Cannot Reproduce`, `Incomplete`, `Declined`, `Rejected` and
+  `Obsolete`, compared without regard to case; setting the option replaces it.
+- **Linear** reports `completed` and `canceled` as different resolutions; a
+  canceled issue is RESOLVED_NOT_FIXED.
+- **GitHub** reports the `state_reason`: an issue closed as `not_planned` or
+  `duplicate` is RESOLVED_NOT_FIXED, because a test blocked by it needs a
+  decision, not just a re-enable. Without `GITHUB_TOKEN` the API allows 60
+  lookups an hour.
 - `doneStatuses: ['Done', 'Released']` replaces the built-in notion with a
   list of status names, for every provider or per provider:
   `{ jira: ['Released'], linear: ['Merged'] }`.
@@ -308,7 +318,7 @@ The reporter takes these as its options; the CLI takes the same as flags.
 
 | Option | Default | |
 |---|---|---|
-| `failOn` | `[]` | fail the run on any of `'stale'`, `'untracked'`, `'unknown'` |
+| `failOn` | `[]` | fail the run on any of `'stale'`, `'resolved_not_fixed'`, `'untracked'`, `'unknown'` |
 | `allowUntracked` | none | a number of untracked skips to allow, or file globs whose untracked skips do not count |
 | `failOnLookupError` | `false` | fail when any issue lookup did not return a status |
 | `projects` | all | accept only keys with these prefixes; strongly recommended |
@@ -316,6 +326,7 @@ The reporter takes these as its options; the CLI takes the same as flags.
 | `linearTeams`, `jiraProjects` | none | route key prefixes to a provider |
 | `githubRepo` | `$GITHUB_REPOSITORY` | the repository of a bare `#123`; set explicitly, it also reads `#123` without a context word |
 | `doneStatuses` | per provider | status names that count as resolved |
+| `notFixedResolutions` | `Won't Do`, `Duplicate` and others, see above | Jira resolutions that close an issue without a fix |
 | `jiraApiVersion` | `2` | `2` or `3` |
 | `annotationTypes` | `issue`, `jira`, `blocked-by`, `linear`, `github` | annotation types that name an issue |
 | `timeout` | `10000` | milliseconds per request |
@@ -352,7 +363,10 @@ UNKNOWN and the summary says why.
   up to four requests in flight.
 - **Cache.** Successful lookups are kept for `cacheTtl` in a file outside your
   source tree, keyed by site and issue, so rerunning locally does not ask
-  again. Errors are never cached. The file holds statuses and titles, never
+  again. Errors are never cached. The file holds what the tracker answered
+  (status, category, state type, state reason, resolution and title), never
+  whether that counts as done, so a change to `doneStatuses` or
+  `notFixedResolutions` applies to cached issues at once. It never holds
   credentials.
 - **Circuit breaker.** The first network error, timeout, 5xx or rate-limit
   answer from a provider stops all further calls to that provider for the
