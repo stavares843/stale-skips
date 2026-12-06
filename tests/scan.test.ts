@@ -131,6 +131,13 @@ test('findFiles: folders find test files only, globs match any source file', () 
   assert.throws(() => findFiles(['missing'], FIXTURES), /no such file or folder: missing/);
 });
 
+test('findFiles: a glob is matched in the same path form as the files, wherever it points', () => {
+  const rel = (list: string[]) => list.map((f) => path.relative(FIXTURES, f));
+  assert.deepEqual(rel(findFiles(['./*.cy.js'], FIXTURES)), ['checkout.cy.js']);
+  assert.deepEqual(rel(findFiles(['../scan/*.cy.js'], FIXTURES)), ['checkout.cy.js']);
+  assert.deepEqual(rel(findFiles(['../fixtures/scan/mocha.*'], path.join(FIXTURES, '..', '..', 'playwright'))), ['mocha.spec.js']);
+});
+
 test('only comments in the call head and directly above it name the blocker', () => {
   const src = [
     "test.fixme('static', async () => { // PROJ-1 after the brace is body",
