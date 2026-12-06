@@ -457,7 +457,8 @@ UNKNOWN and the summary says why.
   is marked `conditional`. See [List mode](#list-mode) for the rest.
 - **Titles can mislead.** When nothing else names an issue, a key in the title
   is taken as the blocker. If your titles name the ticket a test covers, give
-  the skip a reason or an annotation, which takes precedence.
+  the skip a reason, an annotation or a comment above it, which take
+  precedence.
 - **Bare `#123`** needs a context word (`see #123`) or an explicit
   `githubRepo`, and a repository: `githubRepo`, `$GITHUB_REPOSITORY`, or write
   `owner/repo#123`.
