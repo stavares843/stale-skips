@@ -2,6 +2,8 @@
 
 Find skipped tests whose reason has gone away.
 
+![Terminal animation of stale-skips running](https://raw.githubusercontent.com/stavares843/stale-skips/main/docs/stale-skips.gif)
+
 Tests get skipped or marked `fixme` "until PROJ-123 is fixed". PROJ-123 ships,
 nobody turns the test back on, and the coverage is quietly lost. Skips with no
 reason at all are worse: nothing will ever tell anyone to look at them again.
