@@ -34,7 +34,8 @@ npm install --save-dev stale-skips
 ```
 
 Node 20 or later. `@playwright/test` 1.42 or later is an optional peer
-dependency: the CLI does not need it.
+dependency: the CLI does not need it. The package ships its own TypeScript
+types for both `require` and `import`.
 
 ## Playwright reporter
 
@@ -204,7 +205,10 @@ The action runs the CLI with the runner's own `node`, which must be Node 20
 or later. GitHub-hosted runners have it. On a self-hosted runner, add
 `actions/setup-node@v4` with `node-version: 20` (or later) before this step;
 without it the step stops with a message saying so. The action does not set
-up Node itself, so it never changes the Node version your later steps use. `github-token` defaults
+up Node itself, so it never changes the Node version your later steps use.
+The repository holds TypeScript source, so on its first step the action
+compiles itself with `npx typescript@6`, which needs access to the npm
+registry. `github-token` defaults
 to the workflow token, which is enough for issues in the same repository, and
 `GITHUB_REPOSITORY` gives `see #123` its repository.
 
@@ -277,7 +281,7 @@ Things that look like keys and are not are ignored: `ISO-8601`, `UTF-8`,
 Some of those can be real project keys: a mobile team called `IOS` or
 `ANDROID`, a browser team called `EDGE` or `CHROME`, a platform team called
 `K8S`, or a `SOC` or `PCI` compliance project. Keys with a prefix on the built-in list are ignored unless the prefix
-is listed in `projects`. The full list is `NOT_PROJECTS` in `lib/keys.js`.
+is listed in `projects`. The full list is `NOT_PROJECTS` in `src/lib/keys.ts`.
 
 **Setting `projects` is strongly recommended.** `projects: ['PROJ', 'ENG']`
 turns matching into an allow-list: only those prefixes are read, including
@@ -380,7 +384,7 @@ any test runs. An unknown option name is a warning.
 - **`stale-skips.json`**: every marked test with its bucket, file, line,
   marker, reason and issue ids, every issue with its status, resolution,
   title, URL, whether it came from the cache, and the error when the lookup
-  failed, and `budget` with the issues the time budget left unchecked. The shape is in `lib/index.d.ts` (`Report`).
+  failed, and `budget` with the issues the time budget left unchecked. The shape is in `src/lib/types.ts` (`Report`).
 - **`stale-skips.md`**: the counts and a table per bucket, with links to the
   issues and blocked tests folded into a `<details>` block. It is written to
   read well as a pull request comment, and is appended to
@@ -481,6 +485,13 @@ UNKNOWN and the summary says why.
 
 `stale-skips` fills the gap between them for JavaScript test runners: it reads
 the ticket behind each skip and tells you when the skip has outlived it.
+
+## Contributing
+
+The source is TypeScript in `src/`, compiled to `dist/` by `npm run build`.
+`npm test` builds the package, compiles the tests in `tests/` against the
+build, and runs them with `node --test`. The tests never contact a real
+tracker: they use local mock servers.
 
 ## License
 
