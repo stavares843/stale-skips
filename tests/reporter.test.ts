@@ -3,8 +3,8 @@ import assert = require('node:assert/strict');
 import Reporter = require('../dist/lib');
 import { makeTest, runReporter } from './helpers/fake-playwright';
 import type { FakeTest } from './helpers/fake-playwright';
-import { startMock } from './helpers/mock-server';
-import { isolateEnv } from './helpers/env';
+import { mockJira, jiraFields } from './helpers/mock-server';
+import { DEAD, isolateEnv } from './helpers/env';
 
 isolateEnv();
 
@@ -15,13 +15,7 @@ const STATUS: Record<string, string[]> = {
 };
 
 async function setup(t: test.TestContext) {
-  const jira = await startMock((req) => {
-    const key = decodeURIComponent(req.path.split('/').pop()!);
-    const s = STATUS[key];
-    if (!s) return { status: 404, json: { errorMessages: ['Issue does not exist'] } };
-    return { status: 200, json: { key, fields: { summary: `Summary of ${key}`, status: { name: s[0], statusCategory: { key: s[1] } } } } };
-  });
-  t.after(() => jira.close());
+  const jira = await mockJira(t, (key) => STATUS[key] && jiraFields(STATUS[key][0], STATUS[key][1], `Summary of ${key}`));
   process.env.JIRA_BASE_URL = jira.url;
   process.env.JIRA_PAT = 'super-secret-pat';
   t.after(() => {
@@ -90,7 +84,7 @@ test('list mode: tests without results, deduplicated across projects', async (t)
 
 test('a provider that is down never fails the run, unless failOnLookupError', async (t) => {
   const { output } = await setup(t);
-  process.env.JIRA_BASE_URL = 'http://127.0.0.1:9';
+  process.env.JIRA_BASE_URL = DEAD;
   const tests = [makeTest({ title: 'a', annotations: [{ type: 'skip', description: 'PROJ-1' }] })];
   assert.equal(await runReporter(new Reporter({ cacheTtl: 0, outputDir: false, failOn: ['stale'] }), tests), undefined);
   assert.match(output(), /UNKNOWN: the issue could not be checked/);

@@ -1,17 +1,16 @@
 import test = require('node:test');
 import assert = require('node:assert/strict');
+import { tmpDir } from './helpers/tmp';
 import type { IssueRef } from '../dist/lib/types';
 import fs = require('node:fs');
-import os = require('node:os');
 import path = require('node:path');
 import { Cache, defaultCacheFile } from '../dist/lib/cache';
 import { lookupAll, createProviders } from '../dist/lib/lookup';
-import { startMock } from './helpers/mock-server';
+import { mockJira, jiraFields } from './helpers/mock-server';
 import linear = require('../dist/lib/providers/linear');
 
 function tmpFile(t: test.TestContext) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-cache-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = tmpDir(t, 'cache');
   return path.join(dir, 'nested', 'issues.json');
 }
 
@@ -50,11 +49,7 @@ test('the default location is never inside the project tree', () => {
 });
 
 test('a rerun is answered from the cache; errors are not cached', async (t) => {
-  const server = await startMock((req) => {
-    if (req.path.endsWith('/PROJ-1')) return { status: 200, json: { fields: { status: { name: 'Done', statusCategory: { key: 'done' } } } } };
-    return { status: 404, json: { errorMessages: ['nope'] } };
-  });
-  t.after(() => server.close());
+  const server = await mockJira(t, { 'PROJ-1': jiraFields('Done', 'done') });
   const file = tmpFile(t);
   const providers = createProviders({ JIRA_BASE_URL: server.url, JIRA_PAT: 'pat' });
   const refs: IssueRef[] = [{ provider: 'jira', key: 'PROJ-1' }, { provider: 'jira', key: 'PROJ-2' }];
@@ -75,8 +70,7 @@ test('a rerun is answered from the cache; errors are not cached', async (t) => {
 });
 
 test('the cache keeps the raw answer, so a new doneStatuses applies to cached issues', async (t) => {
-  const server = await startMock(() => ({ status: 200, json: { fields: { summary: 's', status: { name: 'Shipped', statusCategory: { key: 'indeterminate' } }, resolution: { name: 'Duplicate' } } } }));
-  t.after(() => server.close());
+  const server = await mockJira(t, { 'PROJ-1': { ...jiraFields('Shipped', 'indeterminate', 's'), resolution: { name: 'Duplicate' } } });
   const file = tmpFile(t);
   const providers = createProviders({ JIRA_BASE_URL: server.url, JIRA_PAT: 'pat' });
   const refs: IssueRef[] = [{ provider: 'jira', key: 'PROJ-1' }];

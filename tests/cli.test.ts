@@ -1,10 +1,9 @@
 import test = require('node:test');
 import assert = require('node:assert/strict');
-import fs = require('node:fs');
-import os = require('node:os');
+import { tmpDir } from './helpers/tmp';
 import path = require('node:path');
 import { main } from '../dist/bin/stale-skips';
-import { startMock } from './helpers/mock-server';
+import { startMock, mockJira, jiraFields } from './helpers/mock-server';
 import { DEAD } from './helpers/env';
 
 const FIXTURES = path.join(__dirname, '..', 'tests', 'fixtures', 'scan');
@@ -15,13 +14,8 @@ function capture() {
 }
 
 async function mockServices(t: test.TestContext) {
-  const jira = await startMock((req) => {
-    const key = decodeURIComponent(req.path.split('/').pop()!);
-    const done = ['PROJ-1', 'PROJ-41', 'ENG-30'].includes(key);
-    return { status: 200, json: { fields: { summary: `About ${key}`, status: { name: done ? 'Done' : 'To Do', statusCategory: { key: done ? 'done' : 'new' } } } } };
-  });
-  const github = await startMock(() => ({ status: 200, json: { state: 'closed', state_reason: 'not_planned', title: 'Dropped' } }));
-  t.after(() => Promise.all([jira.close(), github.close()]));
+  const jira = await mockJira(t, (key) => (['PROJ-1', 'PROJ-41', 'ENG-30'].includes(key) ? jiraFields('Done', 'done', `About ${key}`) : jiraFields('To Do', 'new', `About ${key}`)));
+  const github = await startMock(t, () => ({ status: 200, json: { state: 'closed', state_reason: 'not_planned', title: 'Dropped' } }));
   return {
     jira,
     github,
@@ -56,7 +50,7 @@ test('--fail-on stale exits 1; --fail-on untracked honours --allow-untracked', a
   assert.equal((await run(['mocha.spec.js', '--fail-on=untracked', '--allow-untracked', 'mocha.*', '--no-cache'], env)).code, 0);
 });
 
-test('a provider that is down does not change the exit code, unless asked', async (t) => {
+test('a provider that is down does not change the exit code, unless asked', async () => {
   const env = { JIRA_BASE_URL: DEAD, JIRA_PAT: 'x', GITHUB_API_URL: DEAD, LINEAR_API_URL: DEAD };
   const r = await run(['jest.test.js', '--fail-on', 'stale', '--no-cache'], env);
   assert.equal(r.code, 0);
@@ -79,8 +73,7 @@ test('usage errors exit 2', async () => {
 
 test('the cache is used between CLI runs', async (t) => {
   const { env, jira } = await mockServices(t);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-cli-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = tmpDir(t, 'cli');
   const cacheFile = path.join(dir, 'cache.json');
   await run(['playwright.spec.ts', '--cache-file', cacheFile], env);
   const first = jira.requests.length;

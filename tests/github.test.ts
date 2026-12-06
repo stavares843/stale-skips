@@ -1,8 +1,7 @@
 import test = require('node:test');
 import assert = require('node:assert/strict');
 import github = require('../dist/lib/providers/github');
-import { request } from '../dist/lib/http';
-import type { RequestOptions } from '../dist/lib/http';
+import { ctx } from './helpers/request';
 import { startMock } from './helpers/mock-server';
 import { lookupAll, createProviders } from '../dist/lib/lookup';
 import { extractRefs, refId } from '../dist/lib/keys';
@@ -20,7 +19,7 @@ const ISSUES: Record<string, any> = {
 };
 
 async function mockGitHub(t: test.TestContext) {
-  const server = await startMock((req) => {
+  const server = await startMock(t, (req) => {
     const m = req.path.match(/^\/repos\/example\/repo\/issues\/(\d+)$/);
     if (req.path.startsWith('/repos/example/private/')) return { status: 404, json: { message: 'Not Found' } };
     if (req.path.startsWith('/repos/example/limited/')) {
@@ -30,11 +29,9 @@ async function mockGitHub(t: test.TestContext) {
     if (!m || !ISSUES[m[1]]) return { status: 404, json: { message: 'Not Found' } };
     return { status: 200, json: { number: Number(m[1]), ...ISSUES[m[1]] } };
   });
-  t.after(() => server.close());
   return server;
 }
 
-const ctx = { request: (url: string, init?: RequestOptions) => request(url, { ...init, timeout: 2000 }) };
 
 test('closed issues are done, with completed and not_planned told apart', async (t) => {
   const server = await mockGitHub(t);
@@ -110,8 +107,7 @@ test('GitHub Enterprise: refs carry their host, and one on the other host is mar
 });
 
 test('the fallback link uses the reference host, not github.com', async (t) => {
-  const server = await startMock(() => ({ status: 200, json: { state: 'open', title: 'no html_url' } }));
-  t.after(() => server.close());
+  const server = await startMock(t, () => ({ status: 200, json: { state: 'open', title: 'no html_url' } }));
   const p = github.create({ GITHUB_API_URL: server.url }, { githubHost: 'ghe.example.com' });
   const raw = await p.lookup!({ repo: 'team/app', number: 4, host: 'ghe.example.com' }, ctx);
   assert.equal(raw.url, 'https://ghe.example.com/team/app/issues/4');

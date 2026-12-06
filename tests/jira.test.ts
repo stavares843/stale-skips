@@ -1,32 +1,23 @@
 import test = require('node:test');
 import assert = require('node:assert/strict');
+import { DEAD } from './helpers/env';
 import jira = require('../dist/lib/providers/jira');
-import { request } from '../dist/lib/http';
-import type { RequestOptions } from '../dist/lib/http';
-import { startMock } from './helpers/mock-server';
+import { ctx } from './helpers/request';
+import { mockJira as serveJira, jiraFields } from './helpers/mock-server';
 
-const ISSUES: Record<string, any> = {
-  'PROJ-1': { status: { name: 'Done', statusCategory: { key: 'done' } }, resolution: { name: "Won't Do" }, summary: 'Login fails' },
-  'PROJ-2': { status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } }, resolution: null, summary: 'Cart' },
-  'PROJ-3': { status: { name: 'Shipped', statusCategory: { key: 'done' } }, resolution: null, summary: 'Search' },
+const ISSUES: Record<string, object> = {
+  'PROJ-1': { ...jiraFields('Done', 'done', 'Login fails'), resolution: { name: "Won't Do" } },
+  'PROJ-2': { ...jiraFields('In Progress', 'indeterminate', 'Cart'), resolution: null },
+  'PROJ-3': { ...jiraFields('Shipped', 'done', 'Search'), resolution: null },
 };
 
-async function mockJira(t: test.TestContext) {
-  const server = await startMock((req) => {
-    const m = req.path.match(/^\/rest\/api\/(2|3)\/issue\/([^/]+)$/);
-    if (!m) return { status: 404, json: {} };
-    if (req.headers.authorization === 'Bearer bad') return { status: 401, json: {} };
-    const key = decodeURIComponent(m[2]);
-    if (key === 'PROJ-403') return { status: 403, json: { errorMessages: ['no permission'] } };
-    const fields = ISSUES[key];
-    if (!fields) return { status: 404, json: { errorMessages: ['Issue does not exist or you do not have permission to see it.'] } };
-    return { status: 200, json: { key, fields } };
-  });
-  t.after(() => server.close());
-  return server;
-}
+// A bad token is refused, and PROJ-403 is an issue the token may not see.
+const mockJira = (t: test.TestContext) => serveJira(t, ISSUES, (req, key) => {
+  if (req.headers.authorization === 'Bearer bad') return { status: 401, json: {} };
+  if (key === 'PROJ-403') return { status: 403, json: { errorMessages: ['no permission'] } };
+  return undefined;
+});
 
-const ctx = { request: (url: string, init?: RequestOptions) => request(url, { ...init, timeout: 2000 }) };
 
 test('not configured without a base URL or credentials', () => {
   assert.equal(jira.create({}).configured, false);
@@ -42,7 +33,7 @@ test('credentials never go over plain http:// to another machine', () => {
     assert.match(p.missing!, /must use https:\/\/: credentials are not sent over http:\/\/ to another machine/);
     assert.ok(!p.missing!.includes(url), 'the value is never repeated');
   }
-  for (const url of ['http://localhost:8080', 'http://127.0.0.1:9', 'http://[::1]:8080', 'http://jira.localhost', 'https://jira.example.com']) {
+  for (const url of ['http://localhost:8080', DEAD, 'http://[::1]:8080', 'http://jira.localhost', 'https://jira.example.com']) {
     assert.equal(jira.create({ JIRA_BASE_URL: url, JIRA_PAT: 'x' }).configured, true, url);
   }
   assert.match(jira.create({ JIRA_BASE_URL: 'ftp://jira.example.com', JIRA_PAT: 'x' }).missing!, /must start with https:\/\/, or http:\/\/ for a server on this machine/);

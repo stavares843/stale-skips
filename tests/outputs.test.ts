@@ -1,7 +1,7 @@
 import test = require('node:test');
 import assert = require('node:assert/strict');
+import { tmpDir } from './helpers/tmp';
 import fs = require('node:fs');
-import os = require('node:os');
 import path = require('node:path');
 import { formatMarkdown, formatJson, formatText } from '../dist/lib/format';
 import { writeReports } from '../dist/lib/outputs';
@@ -79,8 +79,7 @@ test('JSON and markdown are masked', () => {
 });
 
 test('writeReports: files in outputDir, a shard suffix, and the step summary', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-out-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = tmpDir(t, 'out');
   const summary = path.join(dir, 'summary.md');
   fs.writeFileSync(summary, '# earlier step\n');
   const config = resolveOptions({ outputDir: 'reports', cwd: dir, cacheTtl: 0 }, {});
@@ -101,8 +100,7 @@ test('writeReports: files in outputDir, a shard suffix, and the step summary', (
 });
 
 test('CLI: --json prints JSON, --markdown=file writes markdown', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-cli-out-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = tmpDir(t, 'cli-out');
   fs.writeFileSync(path.join(dir, 'a.spec.js'), "test.skip('a', () => {});\nit.skip('b PROJ-1', () => {});\n");
   let out = '';
   const io = { env: { GITHUB_API_URL: DEAD, LINEAR_API_URL: DEAD }, cwd: dir, stdout: { write: (s: string) => { out += s; } }, stderr: { write() {} } };
@@ -120,8 +118,7 @@ test('CLI: --json prints JSON, --markdown=file writes markdown', async (t) => {
 });
 
 test('includeTitles: titles stay out of a public repository step summary unless asked for', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-titles-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = tmpDir(t, 'titles');
   const event = (isPrivate: boolean) => {
     const f = path.join(dir, `event-${isPrivate}.json`);
     fs.writeFileSync(f, JSON.stringify({ repository: { private: isPrivate } }));
@@ -157,10 +154,8 @@ test('includeTitles: titles stay out of a public repository step summary unless 
 });
 
 test('CLI --no-titles leaves issue titles out of what it prints', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-cli-titles-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const gh = await startMock(() => ({ status: 200, json: { state: 'closed', state_reason: 'completed', title: 'Secret roadmap item' } }));
-  t.after(() => gh.close());
+  const dir = tmpDir(t, 'cli-titles');
+  const gh = await startMock(t, () => ({ status: 200, json: { state: 'closed', state_reason: 'completed', title: 'Secret roadmap item' } }));
   fs.writeFileSync(path.join(dir, 'a.spec.js'), "test.skip(true, 'example/repo#3');\n");
   const run = async (extra: string[]) => {
     let out = '';

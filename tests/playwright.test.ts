@@ -3,12 +3,12 @@
 
 import test = require('node:test');
 import assert = require('node:assert/strict');
+import { tmpDir } from './helpers/tmp';
 import fs = require('node:fs');
-import os = require('node:os');
 import path = require('node:path');
 import { spawn } from 'node:child_process';
-import { startMock } from './helpers/mock-server';
-import { cleanEnv } from './helpers/env';
+import { startMock, mockJira, jiraFields } from './helpers/mock-server';
+import { DEAD, cleanEnv } from './helpers/env';
 import type { Report } from '../dist/lib/types';
 
 const JIRA: Record<string, string[]> = { 'PROJ-1': ['Done', 'done'], 'PROJ-2': ['In Progress', 'indeterminate'], 'PROJ-3': ['Done', 'done'] };
@@ -27,18 +27,11 @@ function runPlaywright(env: Record<string, string | undefined>, args: string[] =
 }
 
 async function setup(t: test.TestContext, options = {}) {
-  const jira = await startMock((req) => {
-    const key = decodeURIComponent(req.path.split('/').pop()!);
-    const s = JIRA[key];
-    if (!s) return { status: 404, json: { errorMessages: ['Issue does not exist or you do not have permission to see it.'] } };
-    return { status: 200, json: { key, fields: { summary: `About ${key}`, status: { name: s[0], statusCategory: { key: s[1] } } } } };
-  });
-  const github = await startMock((req) => (req.path === '/repos/example/repo/issues/7'
+  const jira = await mockJira(t, (key) => JIRA[key] && jiraFields(JIRA[key][0], JIRA[key][1], `About ${key}`));
+  const github = await startMock(t, (req) => (req.path === '/repos/example/repo/issues/7'
     ? { status: 200, json: { state: 'closed', state_reason: 'not_planned', title: 'Suite flake', html_url: 'https://github.com/example/repo/issues/7' } }
     : { status: 404, json: { message: 'Not Found' } }));
-  t.after(() => Promise.all([jira.close(), github.close()]));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-pw-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = tmpDir(t, 'pw');
   const env = cleanEnv({
     JIRA_BASE_URL: jira.url,
     JIRA_EMAIL: 'qa@example.com',
@@ -125,8 +118,8 @@ test('a shard writes its own report files', { timeout: 180_000 }, async (t) => {
 
 test('a mock that is down: the run still passes, and says why', { timeout: 180_000 }, async (t) => {
   const { env, readReport } = await setup(t, { failOn: ['stale'], timeout: 500 });
-  env.JIRA_BASE_URL = 'http://127.0.0.1:9';
-  env.GITHUB_API_URL = 'http://127.0.0.1:9';
+  env.JIRA_BASE_URL = DEAD;
+  env.GITHUB_API_URL = DEAD;
   const { code, output } = await runPlaywright(env);
   assert.equal(code, 0, output);
   const report = readReport();

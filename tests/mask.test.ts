@@ -1,9 +1,10 @@
 import test = require('node:test');
 import assert = require('node:assert/strict');
+import { DEAD } from './helpers/env';
+import { tmpDir } from './helpers/tmp';
 import { mask } from '../dist/lib/mask';
 import { LookupError, httpError } from '../dist/lib/http';
 import fs = require('node:fs');
-import os = require('node:os');
 import path = require('node:path');
 import { formatText, formatMarkdown, formatJson } from '../dist/lib/format';
 import { analyze } from '../dist/lib/analyze';
@@ -48,17 +49,15 @@ test('LookupError messages are masked', () => {
 test('an injected env is masked everywhere, not only process.env', async (t) => {
   const secret = 'injected-pat-0451';
   assert.equal(process.env.JIRA_PAT, undefined);
-  const env: Record<string, string> = { JIRA_PAT: secret, GITHUB_API_URL: 'http://127.0.0.1:9', LINEAR_API_URL: 'http://127.0.0.1:9' };
+  const env: Record<string, string> = { JIRA_PAT: secret, GITHUB_API_URL: DEAD, LINEAR_API_URL: DEAD };
 
   assert.equal(new LookupError('http', `x ${secret}`, { env }).message, 'x ***');
 
   // A tracker that echoes the token back in its error message.
-  const jira = await startMock(() => ({ status: 404, json: { errorMessages: [`no issue for ${secret}`] } }));
-  t.after(() => jira.close());
+  const jira = await startMock(t, () => ({ status: 404, json: { errorMessages: [`no issue for ${secret}`] } }));
   env.JIRA_BASE_URL = jira.url;
   // A cache file whose parse error quotes its content, which holds the token.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-mask-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = tmpDir(t, 'mask');
   const cacheFile = path.join(dir, 'issues.json');
   fs.writeFileSync(cacheFile, `${secret} not json`);
 
@@ -78,13 +77,11 @@ test('a secret quoted in a note is masked in the report object', async (t) => {
   // Node cuts a JSON parse error short, so here the token reaches the note
   // through the path instead: a file named after it in place of the folder.
   const secret = 'note-secret-pat-7712';
-  const env: Record<string, string> = { JIRA_PAT: secret, GITHUB_API_URL: 'http://127.0.0.1:9', LINEAR_API_URL: 'http://127.0.0.1:9' };
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-mask-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env: Record<string, string> = { JIRA_PAT: secret, GITHUB_API_URL: DEAD, LINEAR_API_URL: DEAD };
+  const dir = tmpDir(t, 'mask');
   const notAFolder = path.join(dir, secret);
   fs.writeFileSync(notAFolder, '');
-  const jira = await startMock(() => ({ status: 404, json: {} }));
-  t.after(() => jira.close());
+  const jira = await startMock(t, () => ({ status: 404, json: {} }));
   env.JIRA_BASE_URL = jira.url;
   const config = resolveOptions({ cacheFile: path.join(notAFolder, 'issues.json'), cacheTtl: 60_000 }, env);
   const report = await analyze([{ file: 'a', line: 1, title: 't', kind: 'skip', rawRefs: [{ key: 'PROJ-1' }], origin: 'scan' }], config, { env });

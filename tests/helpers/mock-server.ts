@@ -1,4 +1,5 @@
 import http = require('node:http');
+import type test = require('node:test');
 
 export interface MockRequest {
   method: string | undefined;
@@ -21,8 +22,8 @@ export interface Mock {
   close(): Promise<void>;
 }
 
-/** A local HTTP server for provider tests that records every request. Nothing leaves the machine. */
-export async function startMock(handler: (req: MockRequest) => MockAnswer | undefined | void | Promise<MockAnswer | undefined | void>): Promise<Mock> {
+/** A local HTTP server that records every request, closed when the test ends. Nothing leaves the machine. */
+export async function startMock(t: test.TestContext, handler: (req: MockRequest) => MockAnswer | undefined | void | Promise<MockAnswer | undefined | void>): Promise<Mock> {
   const requests: MockRequest[] = [];
   const sockets = new Set<http.Socket>();
   const server = http.createServer((req, res) => {
@@ -54,7 +55,7 @@ export async function startMock(handler: (req: MockRequest) => MockAnswer | unde
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as { port: number };
-  return {
+  const mock: Mock = {
     url: `http://127.0.0.1:${port}`,
     requests,
     close: () => new Promise<void>((resolve) => {
@@ -62,13 +63,32 @@ export async function startMock(handler: (req: MockRequest) => MockAnswer | unde
       server.close(() => resolve());
     }),
   };
+  t.after(() => mock.close());
+  return mock;
 }
 
-/** A URL on this machine where nothing is listening. */
-export async function deadUrl(): Promise<string> {
-  const server = http.createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return `http://127.0.0.1:${port}`;
+/** Jira issue fields: a status in a category, and a summary. */
+export function jiraFields(status: string, category: string, summary?: string): object {
+  return { ...(summary === undefined ? {} : { summary }), status: { name: status, statusCategory: { key: category } } };
+}
+
+/**
+ * A mock Jira serving /rest/api/2|3/issue/KEY from table (fields by key, or a function of the key);
+ * an unknown key is a 404. special answers first, for auth and permission cases.
+ */
+export function mockJira(
+  t: test.TestContext,
+  table: Record<string, object> | ((key: string) => object | undefined),
+  special?: (req: MockRequest, key: string) => MockAnswer | undefined,
+): Promise<Mock> {
+  return startMock(t, (req) => {
+    const m = req.path.match(/^\/rest\/api\/(2|3)\/issue\/([^/]+)$/);
+    if (!m) return { status: 404, json: {} };
+    const key = decodeURIComponent(m[2]);
+    const answer = special && special(req, key);
+    if (answer) return answer;
+    const fields = typeof table === 'function' ? table(key) : table[key];
+    if (!fields) return { status: 404, json: { errorMessages: ['Issue does not exist or you do not have permission to see it.'] } };
+    return { status: 200, json: { key, fields } };
+  });
 }

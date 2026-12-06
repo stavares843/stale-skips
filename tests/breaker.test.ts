@@ -1,7 +1,8 @@
 import test = require('node:test');
 import assert = require('node:assert/strict');
 import { lookupAll, createProviders, routeRef, normaliseDoneStatuses } from '../dist/lib/lookup';
-import { startMock, deadUrl } from './helpers/mock-server';
+import { startMock } from './helpers/mock-server';
+import { DEAD } from './helpers/env';
 import type { MockAnswer } from './helpers/mock-server';
 import type { Providers } from '../dist/lib/lookup';
 import type { Entry, IssueRef, RawRef } from '../dist/lib/types';
@@ -14,9 +15,8 @@ import { scanSource } from '../dist/lib/scan';
 const jiraRefs = (n: number): IssueRef[] => Array.from({ length: n }, (_, i) => ({ provider: 'jira', key: `PROJ-${i + 1}` }));
 
 test('a refused connection stops further calls to that provider only', async (t) => {
-  const gh = await startMock(() => ({ status: 200, json: { state: 'open', title: 'x' } }));
-  t.after(() => gh.close());
-  const providers = createProviders({ JIRA_BASE_URL: await deadUrl(), JIRA_PAT: 'pat', GITHUB_API_URL: gh.url });
+  const gh = await startMock(t, () => ({ status: 200, json: { state: 'open', title: 'x' } }));
+  const providers = createProviders({ JIRA_BASE_URL: DEAD, JIRA_PAT: 'pat', GITHUB_API_URL: gh.url });
   const refs: IssueRef[] = [...jiraRefs(6), { provider: 'github', repo: 'example/repo', number: 1 }];
   const results = await lookupAll(refs, { providers });
   const kinds = jiraRefs(6).map((r) => results.get(`jira:${r.key}`)!.error!.kind);
@@ -29,8 +29,7 @@ test('a refused connection stops further calls to that provider only', async (t)
 });
 
 test('a 404 is about one issue and does not trip the breaker', async (t) => {
-  const server = await startMock(() => ({ status: 404, json: {} }));
-  t.after(() => server.close());
+  const server = await startMock(t, () => ({ status: 404, json: {} }));
   const providers = createProviders({ JIRA_BASE_URL: server.url, JIRA_PAT: 'pat' });
   const results = await lookupAll(jiraRefs(8), { providers });
   assert.equal(server.requests.length, 8);
@@ -38,8 +37,7 @@ test('a 404 is about one issue and does not trip the breaker', async (t) => {
 });
 
 test('a 5xx trips the breaker: at most one wave of requests is sent', async (t) => {
-  const server = await startMock(() => ({ status: 503, json: {} }));
-  t.after(() => server.close());
+  const server = await startMock(t, () => ({ status: 503, json: {} }));
   const providers = createProviders({ JIRA_BASE_URL: server.url, JIRA_PAT: 'pat' });
   const results = await lookupAll(jiraRefs(8), { providers });
   assert.ok(server.requests.length <= 4, `sent ${server.requests.length}`);
@@ -49,8 +47,7 @@ test('a 5xx trips the breaker: at most one wave of requests is sent', async (t) 
 });
 
 test('a hanging server costs one timeout, and the total budget caps the run', async (t) => {
-  const server = await startMock(() => ({ status: 200, delay: 5000, json: {} }));
-  t.after(() => server.close());
+  const server = await startMock(t, () => ({ status: 200, delay: 5000, json: {} }));
   const providers = createProviders({ JIRA_BASE_URL: server.url, JIRA_PAT: 'pat' });
   const started = Date.now();
   const results = await lookupAll(jiraRefs(10), { providers, timeout: 300, totalTimeout: 10_000 });
@@ -95,10 +92,9 @@ test('doneStatuses accepts a list or one per provider', () => {
 });
 
 test('a slow provider cannot starve another; budget-starved issues are listed', async (t) => {
-  const jira = await startMock(() => ({ status: 200, delay: 600, json: { fields: { summary: 's', status: { name: 'Open', statusCategory: { key: 'new' } } } } }));
-  const gh = await startMock(() => ({ status: 200, json: { state: 'closed', state_reason: 'completed', title: 't' } }));
-  t.after(() => Promise.all([jira.close(), gh.close()]));
-  const env = { JIRA_BASE_URL: jira.url, JIRA_PAT: 'pat-12345', GITHUB_API_URL: gh.url, LINEAR_API_URL: 'http://127.0.0.1:9' };
+  const jira = await startMock(t, () => ({ status: 200, delay: 600, json: { fields: { summary: 's', status: { name: 'Open', statusCategory: { key: 'new' } } } } }));
+  const gh = await startMock(t, () => ({ status: 200, json: { state: 'closed', state_reason: 'completed', title: 't' } }));
+  const env = { JIRA_BASE_URL: jira.url, JIRA_PAT: 'pat-12345', GITHUB_API_URL: gh.url, LINEAR_API_URL: DEAD };
   const entries: Entry[] = [];
   for (let i = 1; i <= 12; i++) entries.push({ file: 'a', line: i, title: `j${i}`, kind: 'skip', rawRefs: [{ key: `PROJ-${i}` }], origin: 'scan' });
   // The GitHub issue comes last: with one shared pool it waited behind every Jira lookup.
@@ -127,14 +123,13 @@ test('a slow provider cannot starve another; budget-starved issues are listed', 
 test('up to four requests per provider are in flight at once', async (t) => {
   let inFlight = 0;
   let most = 0;
-  const server = await startMock(async () => {
+  const server = await startMock(t, async () => {
     inFlight++;
     most = Math.max(most, inFlight);
     await new Promise((r) => setTimeout(r, 100));
     inFlight--;
     return { status: 200, json: { fields: { status: { name: 'Open', statusCategory: { key: 'new' } } } } };
   });
-  t.after(() => server.close());
   const providers = createProviders({ JIRA_BASE_URL: server.url, JIRA_PAT: 'pat' });
   await lookupAll(jiraRefs(10), { providers });
   assert.equal(most, 4);
@@ -143,8 +138,7 @@ test('up to four requests per provider are in flight at once', async (t) => {
 // Every way a provider says it is overloaded or rate limited stops further
 // calls to it: at most one wave of four requests is sent, the rest are not.
 async function expectTrip(t: test.TestContext, providerEnv: (url: string) => Record<string, string>, refs: IssueRef[], answer: MockAnswer) {
-  const server = await startMock(() => answer);
-  t.after(() => server.close());
+  const server = await startMock(t, () => answer);
   const providers = createProviders(providerEnv(server.url));
   const results = await lookupAll(refs, { providers });
   assert.ok(server.requests.length <= 4, `sent ${server.requests.length}`);
@@ -183,8 +177,7 @@ test('breaker: GitHub 403 with a secondary rate limit message trips it', async (
 });
 
 test('breaker: a plain GitHub 403 is about one issue and does not trip it', async (t) => {
-  const server = await startMock(() => ({ status: 403, json: { message: 'Resource not accessible by integration' } }));
-  t.after(() => server.close());
+  const server = await startMock(t, () => ({ status: 403, json: { message: 'Resource not accessible by integration' } }));
   const results = await lookupAll(ghRefs(8), { providers: createProviders(ghEnv(server.url)) });
   assert.equal(server.requests.length, 8);
   assert.ok([...results.values()].every((r) => r.error!.kind === 'no_access'));
@@ -198,7 +191,7 @@ test('breaker: Linear RATELIMITED trips it, with HTTP 429 or 400', async (t) => 
 });
 
 test('routing: JIRA_BASE_URL without credentials still means Jira, reported as not configured', async () => {
-  const jiraHalf = createProviders({ JIRA_BASE_URL: 'https://example.atlassian.net', LINEAR_API_KEY: 'y', LINEAR_API_URL: 'http://127.0.0.1:9' });
+  const jiraHalf = createProviders({ JIRA_BASE_URL: 'https://example.atlassian.net', LINEAR_API_KEY: 'y', LINEAR_API_URL: DEAD });
   const ref = routeRef({ key: 'PROJ-1' }, { providers: jiraHalf });
   assert.equal(ref.provider, 'jira');
   const results = await lookupAll([ref], { providers: jiraHalf });
@@ -220,12 +213,11 @@ test('a provider hint survives deduplication by id', () => {
 });
 
 test('each provider has its own breaker: GitHub tripping does not stop Jira or Linear', async (t) => {
-  const gh = await startMock(() => ({ status: 503, json: {} }));
+  const gh = await startMock(t, () => ({ status: 503, json: {} }));
   // Jira and Linear's later waves start after GitHub tripped; a shared breaker
   // would stop them too.
-  const jira = await startMock(() => ({ status: 200, delay: 150, json: { fields: { summary: 's', status: { name: 'Open', statusCategory: { key: 'new' } } } } }));
-  const lin = await startMock(() => ({ status: 200, delay: 150, json: { data: { issue: { identifier: 'ENG-1', title: 't', url: 'https://linear.app/x/issue/ENG-1', state: { name: 'Todo', type: 'unstarted' } } } } }));
-  t.after(() => Promise.all([gh.close(), jira.close(), lin.close()]));
+  const jira = await startMock(t, () => ({ status: 200, delay: 150, json: { fields: { summary: 's', status: { name: 'Open', statusCategory: { key: 'new' } } } } }));
+  const lin = await startMock(t, () => ({ status: 200, delay: 150, json: { data: { issue: { identifier: 'ENG-1', title: 't', url: 'https://linear.app/x/issue/ENG-1', state: { name: 'Todo', type: 'unstarted' } } } } }));
   const providers = createProviders({ ...ghEnv(gh.url), ...jiraEnv(jira.url), ...linEnv(lin.url) });
   const results = await lookupAll([...ghRefs(8), ...jiraRefs(8), ...linRefs(8)], { providers });
 

@@ -1,8 +1,7 @@
 import test = require('node:test');
 import assert = require('node:assert/strict');
 import linear = require('../dist/lib/providers/linear');
-import { request } from '../dist/lib/http';
-import type { RequestOptions } from '../dist/lib/http';
+import { ctx } from './helpers/request';
 import { startMock } from './helpers/mock-server';
 
 const ISSUES: Record<string, any> = {
@@ -12,7 +11,7 @@ const ISSUES: Record<string, any> = {
 };
 
 async function mockLinear(t: test.TestContext) {
-  const server = await startMock((req) => {
+  const server = await startMock(t, (req) => {
     if (req.path !== '/graphql' || req.method !== 'POST') return { status: 404, json: {} };
     if (req.headers.authorization === 'bad') {
       return { status: 400, json: { errors: [{ message: 'Authentication required, not authenticated', extensions: { type: 'authentication error' } }] } };
@@ -22,11 +21,9 @@ async function mockLinear(t: test.TestContext) {
     if (!issue) return { status: 200, json: { data: null, errors: [{ message: 'Entity not found: Issue', extensions: { type: 'invalid input' } }] } };
     return { status: 200, json: { data: { issue } } };
   });
-  t.after(() => server.close());
   return server;
 }
 
-const ctx = { request: (url: string, init?: RequestOptions) => request(url, { ...init, timeout: 2000 }) };
 
 test('not configured without LINEAR_API_KEY', () => {
   assert.equal(linear.create({}).configured, false);

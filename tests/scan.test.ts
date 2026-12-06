@@ -1,11 +1,11 @@
 import test = require('node:test');
 import assert = require('node:assert/strict');
+import { tmpDir } from './helpers/tmp';
 import path = require('node:path');
 import { scanSource, scanFiles, findFiles, tokenize } from '../dist/lib/scan';
 import { resolveOptions } from '../dist/lib/options';
 import { refId } from '../dist/lib/keys';
 import fs = require('node:fs');
-import os = require('node:os');
 
 const FIXTURES = path.join(__dirname, '..', 'tests', 'fixtures', 'scan');
 const config = resolveOptions({ cacheTtl: 0 }, {});
@@ -235,8 +235,7 @@ test('a template literal annotation description is read', () => {
 });
 
 test('findFiles never looks inside node_modules', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-find-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dir = tmpDir(t, 'find');
   fs.mkdirSync(path.join(dir, 'node_modules', 'dep'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'node_modules', 'dep', 'x.spec.js'), '');
   fs.writeFileSync(path.join(dir, 'a.spec.js'), '');
