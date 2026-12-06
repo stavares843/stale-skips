@@ -497,6 +497,9 @@ The source is TypeScript in `src/`, compiled to `dist/` by `npm run build`.
 build, and runs them with `node --test`. The tests never contact a real
 tracker: they use local mock servers.
 
+`src/lib/mask.ts` and its table of cases in `tests/mask-table.test.ts` are
+shared with playwright-jira-comments. Change both packages together.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

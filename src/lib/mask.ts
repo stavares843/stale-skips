@@ -1,3 +1,4 @@
+// Kept in sync with playwright-jira-comments, which copies this file and tests/mask-table.test.ts.
 import type { Env } from './types';
 
 // The variables that hold credentials. Their values never appear in output.
