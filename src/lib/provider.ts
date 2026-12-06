@@ -29,8 +29,27 @@ export interface JudgeOptions {
   notFixedResolutions?: Set<string>;
 }
 
+/**
+ * A provider's judge: doneStatuses, when given, decide whether the issue is resolved,
+ * else resolvedByDefault; outcome then tells a fix from a close without one.
+ */
+export function makeJudge(
+  resolvedByDefault: (raw: RawIssue) => boolean,
+  outcome: (raw: RawIssue, options: JudgeOptions) => Judged,
+): (raw: RawIssue, options?: JudgeOptions) => Judged {
+  return (raw, options = {}) => {
+    const resolved = options.doneStatuses ? options.doneStatuses.has(String(raw.status).toLowerCase()) : resolvedByDefault(raw);
+    return resolved ? outcome(raw, options) : { done: false, notFixed: false, resolution: undefined };
+  };
+}
+
+/** A resolved issue's verdict. */
+export function closed(resolution: string | undefined, notFixed: boolean): Judged {
+  return { done: !notFixed, notFixed, resolution };
+}
+
 export interface ProviderOptions {
-  jiraApiVersion?: number | string;
+  jiraApiVersion?: number;
   githubHost?: string;
   keys?: Partial<KeyContext>;
 }

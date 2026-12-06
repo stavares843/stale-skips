@@ -1,5 +1,6 @@
 import { LookupError, httpError } from '../http';
-import type { Judged, JudgeOptions, Provider, ProviderOptions, RawIssue } from '../provider';
+import { closed, makeJudge } from '../provider';
+import type { Provider, ProviderOptions } from '../provider';
 import type { Env } from '../types';
 
 export const DEFAULT_API = 'https://api.github.com';
@@ -7,19 +8,11 @@ export const DEFAULT_API = 'https://api.github.com';
 // Closed as completed or merged is a fix; not_planned, duplicate or closed unmerged is not.
 const NOT_FIXED_REASONS = new Set(['not_planned', 'duplicate']);
 
-export function judge(raw: RawIssue, { doneStatuses }: JudgeOptions = {}): Judged {
-  const status = String(raw.status);
-  const resolved = doneStatuses ? doneStatuses.has(status.toLowerCase()) : status === 'closed';
-  if (!resolved) return { done: false, notFixed: false, resolution: undefined };
-  if (raw.pullRequest) {
-    return raw.merged
-      ? { done: true, notFixed: false, resolution: 'merged' }
-      : { done: false, notFixed: true, resolution: 'closed-unmerged' };
-  }
-  const resolution = raw.stateReason ? String(raw.stateReason) : status === 'closed' ? 'closed' : undefined;
-  if (resolution && NOT_FIXED_REASONS.has(resolution)) return { done: false, notFixed: true, resolution };
-  return { done: true, notFixed: false, resolution };
-}
+export const judge = makeJudge((raw) => raw.status === 'closed', (raw) => {
+  if (raw.pullRequest) return raw.merged ? closed('merged', false) : closed('closed-unmerged', true);
+  const resolution = raw.stateReason ? String(raw.stateReason) : raw.status === 'closed' ? 'closed' : undefined;
+  return closed(resolution, Boolean(resolution && NOT_FIXED_REASONS.has(resolution)));
+});
 
 /** GitHub Issues over REST. GITHUB_TOKEN is optional; GITHUB_API_URL serves Enterprise. */
 export function create(env: Env, options: ProviderOptions = {}): Provider {

@@ -1,5 +1,5 @@
-import path = require('node:path');
-import { extractRefs, refsFromTag, addRef } from './keys';
+import { extractRefs, refsFromTag, addRef, providerHint, withHint } from './keys';
+import { displayPath } from './paths';
 import type { Config, Entry, MarkerKind, Mode, RawRef } from './types';
 
 export const MARKERS = ['skip', 'fixme', 'fail'];
@@ -35,17 +35,6 @@ export interface PwConfig {
   shard?: { current: number; total: number } | null;
 }
 
-/** The provider an annotation type points bare keys at, if any. */
-function hintFor(type: string): 'jira' | 'linear' | undefined {
-  return type === 'jira' || type === 'linear' ? type : undefined;
-}
-
-export function relative(rootDir: string | undefined, file: string | undefined): string {
-  if (!file) return '';
-  const rel = rootDir ? path.relative(rootDir, file) : file;
-  return (rel && !rel.startsWith('..') ? rel : file).split(path.sep).join('/');
-}
-
 /** References from a test's marker reasons, issue annotations and tags. */
 export function refsForTest(
   { markers, annotations, tags }: { markers: Annotation[]; annotations: Annotation[]; tags?: string[] },
@@ -55,8 +44,8 @@ export function refsForTest(
   for (const m of markers) refs.push(...extractRefs(m.description, config.keys));
   for (const a of annotations) {
     if (!a || !config.annotationTypes.includes(a.type) || !a.description) continue;
-    const hint = hintFor(a.type);
-    for (const ref of extractRefs(a.description, config.keys)) refs.push(hint && !ref.provider ? { ...ref, hint } : ref);
+    const hint = providerHint(a.type);
+    for (const ref of extractRefs(a.description, config.keys)) refs.push(withHint(ref, hint));
   }
   for (const tag of tags || []) refs.push(...refsFromTag(tag, config.keys));
   const out: RawRef[] = [];
@@ -71,7 +60,7 @@ export function describeTest(test: PwTest, rootDir: string | undefined) {
     titlePath,
     project: titlePath[1] || undefined,
     title: titlePath.slice(3).join(' › ') || test.title,
-    file: relative(rootDir, test.location && test.location.file),
+    file: displayPath(rootDir, test.location && test.location.file),
     line: test.location ? test.location.line : undefined,
     column: test.location ? test.location.column : undefined,
   };

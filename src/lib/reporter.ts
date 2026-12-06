@@ -1,6 +1,6 @@
-import path = require('node:path');
 import { resolveOptions } from './options';
-import { collectFromSuite, relative, describeTest } from './collect';
+import { collectFromSuite, describeTest } from './collect';
+import { displayPath } from './paths';
 import type { PwConfig, PwSuite } from './collect';
 import { analyze as analyzeFn } from './analyze';
 import { extractRefs as extractRefsFn } from './keys';
@@ -63,19 +63,15 @@ class StaleSkipsReporter {
     return this.suite!.allTests().every((t) => !t.results || t.results.length === 0);
   }
 
-  /** Scan the suite's test files, with paths as collectFromSuite writes them. */
+  /** Scan the suite's test files; both use displayPath, so paths match collectFromSuite's. */
   scanSuiteFiles(rootDir: string): ScanEntry[] | undefined {
     const files = [...new Set(this.suite!.allTests().map((t) => t.location && t.location.file).filter((f): f is string => Boolean(f)))];
-    const out: ScanEntry[] = [];
     try {
-      for (const f of files) {
-        for (const s of scanFilesFn([f], this.config, rootDir)) out.push({ ...s, file: relative(rootDir, f) });
-      }
+      return scanFilesFn(files, this.config, rootDir);
     } catch (err: any) {
       this.warn(`could not read the test files: ${err.message}`);
       return undefined;
     }
-    return out;
   }
 
   async collect(mode: 'run' | 'list'): Promise<T.Entry[]> {
@@ -158,11 +154,7 @@ class StaleSkipsReporter {
     const { written, problems } = writeReportsFn(report, this.config);
     for (const p of problems) this.warn(p);
     const files = written.filter((f) => f !== process.env.GITHUB_STEP_SUMMARY);
-    const show = (f: string): string => {
-      const rel = path.relative(process.cwd(), f);
-      return rel && !rel.startsWith('..') ? rel : f;
-    };
-    if (files.length) this.log(`stale-skips: reports written to ${files.map(show).join(' and ')}`);
+    if (files.length) this.log(`stale-skips: reports written to ${files.map((f) => displayPath(process.cwd(), f)).join(' and ')}`);
   }
 }
 

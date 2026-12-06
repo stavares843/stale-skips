@@ -3,6 +3,7 @@ import { Cache } from './cache';
 import { classify } from './classify';
 import { refId } from './keys';
 import { mask } from './mask';
+import { plural } from './format';
 import type { Config, Entry, Env, IssueRef, Mode, Report } from './types';
 
 /** The pipeline shared by the reporter and the CLI: route, look up once, bucket, decide. */
@@ -49,7 +50,7 @@ export async function analyze(
   const starved = [...issues.values()].filter((i) => i.error && i.error.kind === 'budget').map((i) => i.label);
   const budget = starved.length ? { totalTimeout: config.totalTimeout, starved } : undefined;
   if (budget && config.failOnBudget) {
-    failures.push(`${starved.length} issue${starved.length === 1 ? '' : 's'} not checked: the total time budget of ${config.totalTimeout} ms ran out`);
+    failures.push(`${plural(starved.length, 'issue')} not checked: the total time budget of ${config.totalTimeout} ms ran out`);
   }
   return {
     tool: 'stale-skips',

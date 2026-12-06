@@ -30,12 +30,20 @@ function location(t: MarkedTest): string {
   return `${t.file}${t.line ? `:${t.line}` : ''}`;
 }
 
-function tags(t: MarkedTest, report: Report): string {
+/** The marker and what qualifies it: "skip, conditional, found by scan". */
+function marker(t: MarkedTest, report: Report): string {
   const out: string[] = [t.kind];
   if (t.conditional) out.push('conditional');
   if (t.origin === 'scan' && report.mode !== 'scan') out.push('found by scan');
   if (t.allowed) out.push('allowed');
   return out.join(', ');
+}
+
+/** "5 marked tests (list mode), 3 issues checked (1 from cache)" */
+function countsLine(report: Report): string {
+  const cached = report.issues.filter((i) => i.cached).length;
+  return `${plural(report.counts.total, 'marked test')}${describeRun(report)}, `
+    + `${plural(report.issues.length, 'issue')} checked${cached ? ` (${cached} from cache)` : ''}`;
 }
 
 export function sortTests(tests: MarkedTest[]): MarkedTest[] {
@@ -69,10 +77,8 @@ export function budgetLine(budget: NonNullable<Report['budget']>): string {
 export function formatText(report: Report, { maxLines = 50, env = process.env }: { maxLines?: number; env?: Env } = {}): string {
   const issues = new Map(report.issues.map((i) => [i.id, i]));
   const { counts } = report;
-  const cached = report.issues.filter((i) => i.cached).length;
   const lines: string[] = [];
-  lines.push(`stale-skips: ${plural(counts.total, 'marked test')}${describeRun(report)}, `
-    + `${plural(report.issues.length, 'issue')} checked${cached ? ` (${cached} from cache)` : ''}`);
+  lines.push(`stale-skips: ${countsLine(report)}`);
   lines.push('');
   const pad = (s: string, n: number): string => s + ' '.repeat(Math.max(1, n - s.length));
   lines.push(`  ${pad('STALE', 20)}${counts.stale}`);
@@ -88,7 +94,7 @@ export function formatText(report: Report, { maxLines = 50, env = process.env }:
     if (!list.length) continue;
     lines.push('', HEADINGS[bucket]);
     for (const t of list.slice(0, maxLines)) {
-      lines.push(`  ${location(t)}  ${t.title}  [${tags(t, report)}]`);
+      lines.push(`  ${location(t)}  ${t.title}  [${marker(t, report)}]`);
       if (bucket === 'untracked') {
         lines.push(`      ${t.reason ? `reason: ${JSON.stringify(t.reason)}` : 'no reason given'}`);
       }
@@ -127,13 +133,6 @@ function issueLink(issue: Issue | undefined, id: string): string {
   return issue.title ? `${linked} ${cell(issue.title)}` : linked;
 }
 
-function mdState(issue: Issue | undefined): string {
-  if (!issue) return 'not looked up';
-  if (issue.found) return cell(issueState(issue));
-  if (issue.error && issue.error.kind === 'not_configured') return `${cell(issue.providerLabel)} not configured`;
-  return issue.error ? `${cell(issue.error.kind.replace('_', ' '))}: ${cell(issue.error.message)}` : 'unknown';
-}
-
 /** Markdown for a PR comment or the step summary. Blocked tests are folded away: they need no action. */
 export function formatMarkdown(report: Report, { maxLines = 50, env = process.env }: { maxLines?: number; env?: Env } = {}): string {
   const issues = new Map(report.issues.map((i) => [i.id, i]));
@@ -144,8 +143,7 @@ export function formatMarkdown(report: Report, { maxLines = 50, env = process.en
     : 'no stale skips';
   out.push(`## stale-skips: ${headline}`);
   out.push('');
-  const cached = report.issues.filter((i) => i.cached).length;
-  out.push(`${plural(counts.total, 'marked test')}${describeRun(report)}, ${plural(report.issues.length, 'issue')} checked${cached ? ` (${cached} from cache)` : ''}.`);
+  out.push(`${countsLine(report)}.`);
   out.push('');
   out.push('| Bucket | Tests | Meaning |');
   out.push('|---|---:|---|');
@@ -168,20 +166,16 @@ export function formatMarkdown(report: Report, { maxLines = 50, env = process.en
     if (list.length > maxLines) out.push('', `...and ${list.length - maxLines} more, in the JSON report.`);
     if (fold) out.push('', '</details>');
   };
-  const where = (t: MarkedTest): string => `${code(`${t.file}${t.line ? `:${t.line}` : ''}`)} ${cell(t.title)}`;
-  const marker = (t: MarkedTest): string => [t.kind, t.conditional ? 'conditional' : '', t.origin === 'scan' && report.mode !== 'scan' ? 'found by scan' : ''].filter(Boolean).join(', ');
+  const where = (t: MarkedTest): string => `${code(location(t))} ${cell(t.title)}`;
   const refsCol = (t: MarkedTest, fn: (issue: Issue | undefined, id: string) => string): string => t.refs.map((id) => fn(issues.get(id), id)).join('<br>');
+  const issueRow = (t: MarkedTest): string => `| ${where(t)} | ${marker(t, report)} | ${refsCol(t, issueLink)} | ${refsCol(t, (i) => cell(issueState(i)))} |`;
 
-  section('stale', 'Stale: turn these back on', '| Test | Marker | Issue | Status |',
-    (t) => `| ${where(t)} | ${marker(t)} | ${refsCol(t, issueLink)} | ${refsCol(t, (i) => mdState(i))} |`);
-  section('resolved_not_fixed', 'Resolved, not fixed: needs a decision', '| Test | Marker | Issue | Status |',
-    (t) => `| ${where(t)} | ${marker(t)} | ${refsCol(t, issueLink)} | ${refsCol(t, (i) => mdState(i))} |`);
-  section('unknown', 'Unknown: could not be checked', '| Test | Marker | Issue | Problem |',
-    (t) => `| ${where(t)} | ${marker(t)} | ${refsCol(t, issueLink)} | ${refsCol(t, (i) => mdState(i))} |`);
+  section('stale', 'Stale: turn these back on', '| Test | Marker | Issue | Status |', issueRow);
+  section('resolved_not_fixed', 'Resolved, not fixed: needs a decision', '| Test | Marker | Issue | Status |', issueRow);
+  section('unknown', 'Unknown: could not be checked', '| Test | Marker | Issue | Problem |', issueRow);
   section('untracked', 'Untracked: no issue reference', '| Test | Marker | Reason |',
-    (t) => `| ${where(t)} | ${marker(t)}${t.allowed ? ', allowed' : ''} | ${t.reason ? cell(t.reason) : '_no reason given_'} |`);
-  section('blocked', 'Blocked: the issue is still open', '| Test | Marker | Issue | Status |',
-    (t) => `| ${where(t)} | ${marker(t)} | ${refsCol(t, issueLink)} | ${refsCol(t, (i) => mdState(i))} |`, true);
+    (t) => `| ${where(t)} | ${marker(t, report)} | ${t.reason ? cell(t.reason) : '_no reason given_'} |`);
+  section('blocked', 'Blocked: the issue is still open', '| Test | Marker | Issue | Status |', issueRow, true);
 
   if (report.notes && report.notes.length) {
     out.push('');

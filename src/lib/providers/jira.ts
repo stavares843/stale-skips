@@ -1,5 +1,6 @@
 import { LookupError, httpError } from '../http';
-import type { Judged, JudgeOptions, Provider, ProviderOptions, RawIssue } from '../provider';
+import { closed, makeJudge } from '../provider';
+import type { Provider, ProviderOptions } from '../provider';
 import type { Env } from '../types';
 
 function isLocalHost(hostname: string): boolean {
@@ -36,14 +37,17 @@ function credentials(env: Env): string | undefined {
 export const DEFAULT_NOT_FIXED = ["Won't Do", "Won't Fix", 'Duplicate', 'Cannot Reproduce', 'Incomplete', 'Declined', 'Rejected', 'Obsolete'];
 
 // Resolved means status category 'done', what Jira itself shows green, whatever the status is called.
-export function judge(raw: RawIssue, { doneStatuses, notFixedResolutions }: JudgeOptions = {}): Judged {
-  const status = String(raw.status);
-  const resolved = doneStatuses ? doneStatuses.has(status.toLowerCase()) : raw.category === 'done';
-  if (!resolved) return { done: false, notFixed: false, resolution: undefined };
+export const judge = makeJudge((raw) => raw.category === 'done', (raw, { notFixedResolutions }) => {
   const resolution = raw.resolution ? String(raw.resolution) : undefined;
-  const notFixed = (notFixedResolutions || new Set(DEFAULT_NOT_FIXED.map((r) => r.toLowerCase())));
-  if (resolution && notFixed.has(resolution.toLowerCase())) return { done: false, notFixed: true, resolution };
-  return { done: true, notFixed: false, resolution };
+  const notFixed = notFixedResolutions || new Set(DEFAULT_NOT_FIXED.map((r) => r.toLowerCase()));
+  return closed(resolution, Boolean(resolution && notFixed.has(resolution.toLowerCase())));
+});
+
+/** jiraApiVersion as 2 or 3; checked here for both resolveOptions and create. */
+export function checkApiVersion(value: unknown): 2 | 3 {
+  if (value === undefined) return 2;
+  if (value !== 2 && value !== 3) throw new Error('jiraApiVersion must be 2 or 3');
+  return value;
 }
 
 /** Jira Cloud (email and API token) or Data Center (personal access token), REST v2 or v3. */
@@ -65,8 +69,7 @@ export function create(env: Env, options: ProviderOptions = {}): Provider {
     provider.missing = 'set JIRA_EMAIL with JIRA_API_TOKEN (Cloud) or JIRA_PAT (Data Center)';
     return provider;
   }
-  const version = options.jiraApiVersion === undefined ? 2 : Number(options.jiraApiVersion);
-  if (version !== 2 && version !== 3) throw new Error('jiraApiVersion must be 2 or 3');
+  const version = checkApiVersion(options.jiraApiVersion);
 
   provider.configured = true;
   provider.identity = baseUrl;

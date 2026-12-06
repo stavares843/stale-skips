@@ -1,7 +1,8 @@
-import { keyContext } from './keys';
+import { keyContext, prefixSet } from './keys';
 import { normaliseDoneStatuses, normaliseNotFixed } from './lookup';
 import { globToRegExp } from './glob';
 import { defaultCacheFile } from './cache';
+import { checkApiVersion } from './providers/jira';
 import type { Config, Env, FailOn, Options } from './types';
 
 export const DEFAULTS = {
@@ -37,14 +38,6 @@ const SECRET_OPTION = /token|secret|password|apikey|api_key|credential|^pat$|^ji
 
 export function secretOptionsPassed(options: object = {}): string[] {
   return Object.keys(options).filter((k) => SECRET_OPTION.test(k));
-}
-
-function prefixSet(list: unknown, name: string): Set<string> | undefined {
-  if (list === undefined || list === null) return undefined;
-  if (!Array.isArray(list) || !list.every((p) => typeof p === 'string' && /^[A-Za-z][A-Za-z0-9_]*$/.test(p.trim()))) {
-    throw new Error(`${name} must be an array of key prefixes, such as ['PROJ']`);
-  }
-  return new Set((list as string[]).map((p) => p.trim().toUpperCase()));
 }
 
 function positive(value: unknown, name: string): number {
@@ -115,7 +108,7 @@ export function resolveOptions(
   }
   if (c.includeTitles !== undefined && typeof c.includeTitles !== 'boolean') throw new Error('includeTitles must be true or false');
   if (typeof c.failOnBudget !== 'boolean') throw new Error('failOnBudget must be true or false');
-  if (c.jiraApiVersion !== 2 && c.jiraApiVersion !== 3) throw new Error('jiraApiVersion must be 2 or 3');
+  c.jiraApiVersion = checkApiVersion(c.jiraApiVersion);
 
   c.keys = keyContext({
     projects: c.projects,

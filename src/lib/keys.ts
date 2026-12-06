@@ -69,6 +69,30 @@ function prefixAccepted(prefix: string, ctx: KeyContext): boolean {
   return !NOT_PROJECTS.has(prefix);
 }
 
+/** A list of key prefixes as an upper-case set, or undefined when not given. */
+export function prefixSet(list: unknown, name: string): Set<string> | undefined {
+  if (list === undefined || list === null) return undefined;
+  if (!Array.isArray(list) || !list.every((p) => typeof p === 'string' && /^[A-Za-z][A-Za-z0-9_]*$/.test(p.trim()))) {
+    throw new Error(`${name} must be an array of key prefixes, such as ['PROJ']`);
+  }
+  return new Set((list as string[]).map((p) => p.trim().toUpperCase()));
+}
+
+/** The provider an annotation type points bare keys at, if any. */
+export function providerHint(type: unknown): 'jira' | 'linear' | undefined {
+  return type === 'jira' || type === 'linear' ? type : undefined;
+}
+
+/** ref with the hint attached, unless it already names its provider. */
+export function withHint(ref: IssueRef, hint: 'jira' | 'linear' | undefined): RawRef {
+  return hint && !ref.provider ? { ...ref, hint } : ref;
+}
+
+/** A Playwright tag such as '@PROJ-123' without its '@'. */
+export function stripAt(tag: string): string {
+  return String(tag).replace(/^@/, '');
+}
+
 /**
  * Normalise extraction options once. An explicit githubRepo also turns on bare
  * #123; githubRepoFromEnv (GITHUB_REPOSITORY) is only a default repository.
@@ -76,32 +100,29 @@ function prefixAccepted(prefix: string, ctx: KeyContext): boolean {
 export function keyContext(options: KeyOptions | KeyContext = {}): KeyContext {
   if ((options as KeyContext).__keyContext) return options as KeyContext;
   const o = options as KeyOptions;
-  const upper = (list: unknown, name: string): Set<string> | undefined => {
-    if (list === undefined || list === null) return undefined;
-    if (!Array.isArray(list) || !list.every((p) => typeof p === 'string' && /^[A-Za-z][A-Za-z0-9_]*$/.test(p.trim()))) {
-      throw new Error(`${name} must be an array of key prefixes, such as ['PROJ']`);
-    }
-    return new Set((list as string[]).map((p) => p.trim().toUpperCase()));
-  };
   if (o.githubRepo !== undefined && o.githubRepo !== null && !/^[\w.-]+\/[\w.-]+$/.test(String(o.githubRepo))) {
     throw new Error('githubRepo must look like owner/repo');
   }
   const fromEnv = o.githubRepoFromEnv && /^[\w.-]+\/[\w.-]+$/.test(String(o.githubRepoFromEnv)) ? String(o.githubRepoFromEnv) : undefined;
   return {
     __keyContext: true,
-    projects: upper(o.projects, 'projects'),
-    ignorePrefixes: upper(o.ignorePrefixes, 'ignorePrefixes'),
+    projects: prefixSet(o.projects, 'projects'),
+    ignorePrefixes: prefixSet(o.ignorePrefixes, 'ignorePrefixes'),
     githubRepo: o.githubRepo || fromEnv || undefined,
     bareNumbers: Boolean(o.githubRepo),
     githubHost: o.githubHost ? String(o.githubHost).toLowerCase() : undefined,
   };
 }
 
+// A github.com reference is written without its host; an Enterprise one with it.
+function hostPrefix(ref: IssueRef): string {
+  return ref.host && ref.host !== 'github.com' ? `${ref.host}/` : '';
+}
+
 /** A stable id, to deduplicate and key the cache. A non-github.com host is part of it. */
 export function refId(ref: IssueRef): string {
   if (ref.provider === 'github') {
-    const host = ref.host && ref.host !== 'github.com' ? `${ref.host}/` : '';
-    return `github:${host}${ref.repo || '?'}#${ref.number}`;
+    return `github:${hostPrefix(ref)}${ref.repo || '?'}#${ref.number}`;
   }
   return `${ref.provider || 'key'}:${ref.key}`;
 }
@@ -124,8 +145,7 @@ export function addRef(list: RawRef[], ref: RawRef): boolean {
 /** How a reference is written for people. */
 export function refLabel(ref: IssueRef): string {
   if (ref.provider === 'github') {
-    const host = ref.host && ref.host !== 'github.com' ? `${ref.host}/` : '';
-    return ref.repo ? `${host}${ref.repo}#${ref.number}` : `#${ref.number}`;
+    return ref.repo ? `${hostPrefix(ref)}${ref.repo}#${ref.number}` : `#${ref.number}`;
   }
   return ref.key as string;
 }
@@ -140,6 +160,8 @@ export function extractRefs(
   const ctx = keyContext(options);
   let rest = String(text);
   const found: IssueRef[] = [];
+  const host = ctx.githubHost || 'github.com';
+  const github = (repo: string | undefined, n: string): IssueRef => ({ provider: 'github', repo, number: Number(n), host });
 
   // URLs first, cut out so their path segments are not read again.
   rest = rest.replace(URL_RE, (raw) => {
@@ -151,23 +173,19 @@ export function extractRefs(
   });
 
   rest = rest.replace(OWNER_REPO, (_, owner: string, repo: string, n: string) => {
-    found.push({ provider: 'github', repo: `${owner}/${repo}`, number: Number(n), host: ctx.githubHost || 'github.com' });
+    found.push(github(`${owner}/${repo}`, n));
     return ' ';
   });
 
   for (const m of rest.matchAll(GH_KEY)) {
     if (ctx.projects && ctx.projects.has('GH')) continue; // a Jira project called GH
-    found.push({ provider: 'github', repo: ctx.githubRepo, number: Number(m[1]), host: ctx.githubHost || 'github.com' });
+    found.push(github(ctx.githubRepo, m[1]));
   }
 
   if (!comment) {
-    for (const m of rest.matchAll(CONTEXT_NUMBER)) {
-      found.push({ provider: 'github', repo: ctx.githubRepo, number: Number(m[1]), host: ctx.githubHost || 'github.com' });
-    }
+    for (const m of rest.matchAll(CONTEXT_NUMBER)) found.push(github(ctx.githubRepo, m[1]));
     if (ctx.bareNumbers) {
-      for (const m of rest.matchAll(BARE_NUMBER)) {
-        found.push({ provider: 'github', repo: ctx.githubRepo, number: Number(m[1]), host: ctx.githubHost || 'github.com' });
-      }
+      for (const m of rest.matchAll(BARE_NUMBER)) found.push(github(ctx.githubRepo, m[1]));
     }
   }
 
@@ -189,6 +207,5 @@ export function extractRefs(
 
 /** The references in a Playwright tag such as '@PROJ-123'. */
 export function refsFromTag(tag: string, options?: KeyOptions | KeyContext): IssueRef[] {
-  const text = String(tag).replace(/^@/, '');
-  return extractRefs(text, options);
+  return extractRefs(stripAt(tag), options);
 }

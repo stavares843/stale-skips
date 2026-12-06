@@ -1,7 +1,9 @@
 import fs = require('node:fs');
 import path = require('node:path');
-import { extractRefs, addRef } from './keys';
+import { extractRefs, addRef, providerHint, withHint, stripAt } from './keys';
 import { globToRegExp, hasGlobChars } from './glob';
+import { displayPath } from './paths';
+import { DEFAULTS } from './options';
 import type { Config, Entry, MarkerKind, RawRef } from './types';
 
 // Not a parser: a small tokenizer that knows strings, templates, comments and
@@ -460,10 +462,10 @@ function detailsRefsText(tokens: Token[], arg: Span | undefined, match: number[]
         const v = tokens[j + 2];
         if (v && (v.type === 'str' || v.type === 'tpl')) props[k.value] = v.value;
         if (k.value === 'tag' && v) {
-          if (v.type === 'str' || v.type === 'tpl') out.push({ text: v.value.replace(/^@/, '') });
+          if (v.type === 'str' || v.type === 'tpl') out.push({ text: stripAt(v.value) });
           else if (v.value === '[' && match[j + 2] > j + 2) {
             for (let m = j + 3; m < match[j + 2]; m++) {
-              if (tokens[m].type === 'str' || tokens[m].type === 'tpl') out.push({ text: tokens[m].value.replace(/^@/, '') });
+              if (tokens[m].type === 'str' || tokens[m].type === 'tpl') out.push({ text: stripAt(tokens[m].value) });
             }
           }
         }
@@ -471,7 +473,7 @@ function detailsRefsText(tokens: Token[], arg: Span | undefined, match: number[]
       if (tokens[j].value === '{' && match[j] > j) j = match[j];
     }
     if (props.type && annotationTypes.includes(props.type) && props.description) {
-      out.push({ text: props.description, hint: props.type === 'jira' || props.type === 'linear' ? props.type : undefined });
+      out.push({ text: props.description, hint: providerHint(props.type) });
     }
   }
   return out;
@@ -480,7 +482,7 @@ function detailsRefsText(tokens: Token[], arg: Span | undefined, match: number[]
 /** "@PROJ-1" style tags written inside a title. */
 function titleTagText(title: string | undefined): RefText[] {
   if (!title) return [];
-  return (String(title).match(/@\S+/g) || []).map((t) => ({ text: t.slice(1) }));
+  return (String(title).match(/@\S+/g) || []).map((t) => ({ text: stripAt(t) }));
 }
 
 /** Classify a call by its callee. Returns undefined for calls of no interest. */
@@ -528,7 +530,7 @@ function conditionOf(tokens: Token[], arg: Span | undefined): 'none' | 'never' |
  */
 export function scanSource(src: string, file: string, config: Pick<Config, 'keys'> & { annotationTypes?: string[] }): ScanEntry[] {
   const keys = config.keys;
-  const annotationTypes = config.annotationTypes || ['issue', 'jira', 'blocked-by', 'linear', 'github'];
+  const annotationTypes = config.annotationTypes || DEFAULTS.annotationTypes;
   const { tokens, comments } = tokenize(src, { jsx: !/\.[cm]?ts$/.test(String(file)) });
   const { match, parent } = matchBrackets(tokens);
   const starts = lineStarts(src);
@@ -733,7 +735,7 @@ export function scanSource(src: string, file: string, config: Pick<Config, 'keys
     const commentRefs: RawRef[] = [];
     for (const { text, hint, comment } of refTexts) {
       for (const ref of extractRefs(text, keys, { comment })) {
-        const r: RawRef = hint && !ref.provider ? { ...ref, hint } : ref;
+        const r = withHint(ref, hint);
         if (comment) addRef(commentRefs, r);
         addRef(rawRefs, r);
       }
@@ -792,10 +794,11 @@ function walk(dir: string, visit: (file: string) => void): void {
 /** Test files under folders (by name), any JS or TS file matching a glob, and plain files as given. */
 export function findFiles(patterns: string[], cwd: string): string[] {
   const found = new Set<string>();
-  const rel = (f: string): string => path.relative(cwd, f).split(path.sep).join('/');
+  const rel = (f: string): string => displayPath(cwd, f);
   for (const p of patterns.length ? patterns : ['.']) {
     if (hasGlobChars(p)) {
-      const re = globToRegExp(p.replace(/^\.\//, ''));
+      // The pattern goes through the same path form as the files it is matched against.
+      const re = globToRegExp(rel(path.resolve(cwd, p)));
       const base = p.split('/').filter((seg, i, all) => !all.slice(0, i + 1).some(hasGlobChars)).join('/') || '.';
       walk(path.resolve(cwd, base), (f) => {
         if (SOURCE_FILE.test(f) && re.test(rel(f))) found.add(f);
@@ -817,7 +820,7 @@ export function findFiles(patterns: string[], cwd: string): string[] {
   return [...found].sort();
 }
 
-/** Scan files on disk. Returns entries with file paths relative to cwd. */
+/** Scan files on disk. Returns entries with file paths as displayPath gives them. */
 export function scanFiles(files: string[], config: Parameters<typeof scanSource>[2], cwd: string = process.cwd()): ScanEntry[] {
   const out: ScanEntry[] = [];
   for (const f of files) {
@@ -828,8 +831,7 @@ export function scanFiles(files: string[], config: Parameters<typeof scanSource>
       if (err.code === 'ENOENT') continue;
       throw err;
     }
-    const rel = path.relative(cwd, f).split(path.sep).join('/');
-    out.push(...scanSource(src, rel, config));
+    out.push(...scanSource(src, displayPath(cwd, f), config));
   }
   return out;
 }

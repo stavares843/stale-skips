@@ -1,3 +1,4 @@
+import { plural } from './format';
 import type { Bucket, Config, Counts } from './types';
 
 export const BUCKETS: Bucket[] = ['stale', 'resolved_not_fixed', 'blocked', 'untracked', 'unknown'];
@@ -43,24 +44,23 @@ export function classify<T extends { refs: string[]; file: string }>(
 
   const failures: string[] = [];
   if (config.failOn.has('stale') && counts.stale) {
-    failures.push(`${counts.stale} stale skip${counts.stale === 1 ? '' : 's'}: the blocking issue is resolved`);
+    failures.push(`${plural(counts.stale, 'stale skip')}: the blocking issue is resolved`);
   }
   if (config.failOn.has('resolved_not_fixed') && counts.resolved_not_fixed) {
-    const n = counts.resolved_not_fixed;
-    failures.push(`${n} skip${n === 1 ? '' : 's'} whose blocking issue was closed without a fix: needs a decision`);
+    failures.push(`${plural(counts.resolved_not_fixed, 'skip')} whose blocking issue was closed without a fix: needs a decision`);
   }
   if (config.failOn.has('untracked')) {
     const n = counts.untracked - counts.allowedUntracked;
     if (n > config.allowUntracked.count) {
-      failures.push(`${n} untracked skip${n === 1 ? '' : 's'}${config.allowUntracked.count ? `, more than the ${config.allowUntracked.count} allowed` : ''}`);
+      failures.push(`${plural(n, 'untracked skip')}${config.allowUntracked.count ? `, more than the ${config.allowUntracked.count} allowed` : ''}`);
     }
   }
   if (config.failOn.has('unknown') && counts.unknown) {
-    failures.push(`${counts.unknown} skip${counts.unknown === 1 ? '' : 's'} whose issue could not be checked`);
+    failures.push(`${plural(counts.unknown, 'skip')} whose issue could not be checked`);
   }
   if (config.failOnLookupError) {
     const failed = [...issues.values()].filter((r) => r && r.error);
-    if (failed.length) failures.push(`${failed.length} issue lookup${failed.length === 1 ? '' : 's'} failed`);
+    if (failed.length) failures.push(`${plural(failed.length, 'issue lookup')} failed`);
   }
   return { tests: out, counts, failures };
 }

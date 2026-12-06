@@ -59,21 +59,22 @@ export function guardedRequest({ breaker, timeout, deadline, providerLabel, env 
       if (res.status >= 500 || res.status === 429) breaker.trip(`${label}: HTTP ${res.status}`);
       return res;
     } catch (err: any) {
+      // Any other failure reaches lookupAll, which is where the breaker considers it.
       if (err.kind === 'timeout' && byBudget) throw new LookupError('budget', `${label}: the total time budget ran out while waiting`, { env });
-      breaker.consider(err);
       throw err;
     }
   };
 }
 
+/** A list of names as a trimmed, lower-case set; message is thrown for anything else. */
+function nameSet(list: unknown, message: string): Set<string> {
+  if (!Array.isArray(list) || !list.every((s) => typeof s === 'string' && s.trim())) throw new Error(message);
+  return new Set((list as string[]).map((s) => s.trim().toLowerCase()));
+}
+
 export function normaliseDoneStatuses(value: unknown): DoneStatusSets {
   if (value === undefined || value === null) return {};
-  const toSet = (list: unknown, name: string): Set<string> => {
-    if (!Array.isArray(list) || !list.every((s) => typeof s === 'string' && s.trim())) {
-      throw new Error(`${name} must be an array of status names`);
-    }
-    return new Set((list as string[]).map((s) => s.trim().toLowerCase()));
-  };
+  const toSet = (list: unknown, name: string): Set<string> => nameSet(list, `${name} must be an array of status names`);
   if (Array.isArray(value)) {
     const all = toSet(value, 'doneStatuses');
     return { jira: all, linear: all, github: all };
@@ -92,10 +93,7 @@ export function normaliseDoneStatuses(value: unknown): DoneStatusSets {
 /** notFixedResolutions as a set of lower-case names, or undefined for the defaults. */
 export function normaliseNotFixed(value: unknown): Set<string> | undefined {
   if (value === undefined || value === null) return undefined;
-  if (!Array.isArray(value) || !value.every((s) => typeof s === 'string' && s.trim())) {
-    throw new Error('notFixedResolutions must be an array of Jira resolution names');
-  }
-  return new Set((value as string[]).map((s) => s.trim().toLowerCase()));
+  return nameSet(value, 'notFixedResolutions must be an array of Jira resolution names');
 }
 
 export function createProviders(env: Env, options: ProviderOptions = {}): Providers {

@@ -1,6 +1,7 @@
 import crypto = require('node:crypto');
 import { LookupError, httpError } from '../http';
-import type { Judged, JudgeOptions, Provider, RawIssue } from '../provider';
+import { closed, makeJudge } from '../provider';
+import type { Provider, RawIssue } from '../provider';
 import type { Env } from '../types';
 
 export const DEFAULT_URL = 'https://api.linear.app/graphql';
@@ -8,14 +9,8 @@ export const DEFAULT_URL = 'https://api.linear.app/graphql';
 const QUERY = 'query StaleSkipsIssue($id: String!) { issue(id: $id) { identifier title url state { name type } } }';
 
 // Completed is a fix; canceled is closed without one and needs a decision.
-export function judge(raw: RawIssue, { doneStatuses }: JudgeOptions = {}): Judged {
-  const status = String(raw.status);
-  const resolved = doneStatuses ? doneStatuses.has(status.toLowerCase()) : raw.type === 'completed' || raw.type === 'canceled';
-  if (!resolved) return { done: false, notFixed: false, resolution: undefined };
-  const resolution = raw.type === 'completed' || raw.type === 'canceled' ? raw.type : undefined;
-  if (raw.type === 'canceled') return { done: false, notFixed: true, resolution };
-  return { done: true, notFixed: false, resolution };
-}
+const closedType = (raw: RawIssue): boolean => raw.type === 'completed' || raw.type === 'canceled';
+export const judge = makeJudge(closedType, (raw) => closed(closedType(raw) ? raw.type : undefined, raw.type === 'canceled'));
 
 /** Linear over GraphQL. LINEAR_API_KEY is sent as is; LINEAR_API_URL overrides the endpoint. */
 export function create(env: Env, _options?: unknown): Provider {
