@@ -198,7 +198,13 @@ below.
 ```
 
 It appends the markdown report to the job summary and sets `stale`,
-`untracked`, `unknown` and `blocked` as step outputs. `github-token` defaults
+`resolved_not_fixed`, `untracked`, `unknown` and `blocked` as step outputs.
+
+The action runs the CLI with the runner's own `node`, which must be Node 20
+or later. GitHub-hosted runners have it. On a self-hosted runner, add
+`actions/setup-node@v4` with `node-version: 20` (or later) before this step;
+without it the step stops with a message saying so. The action does not set
+up Node itself, so it never changes the Node version your later steps use. `github-token` defaults
 to the workflow token, which is enough for issues in the same repository, and
 `GITHUB_REPOSITORY` gives `see #123` its repository.
 

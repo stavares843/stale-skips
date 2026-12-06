@@ -85,17 +85,30 @@ runs:
         ACTION_PATH: ${{ github.action_path }}
       run: |
         set -u
-        read -r -a paths <<< "$INPUT_PATHS"
-        read -r -a extra <<< "$INPUT_ARGS"
-        args=("${paths[@]}")
+        # The runner's own Node runs the CLI; it needs Node 20 or later.
+        # GitHub-hosted runners have it; on a self-hosted runner, add
+        # actions/setup-node before this step.
+        if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' 2>/dev/null; then
+          echo "stale-skips: needs Node 20 or later on the runner (found: $(node --version 2>/dev/null || echo none)); add actions/setup-node before this step" >&2
+          exit 2
+        fi
+        paths=()
+        extra=()
+        allow=()
+        args=()
+        read -r -a paths <<< "$INPUT_PATHS" || true
+        read -r -a extra <<< "$INPUT_ARGS" || true
+        # ${arr[@]+"${arr[@]}"} expands an empty array to nothing; a plain
+        # "${arr[@]}" is an unbound variable error under set -u in bash < 4.4.
+        args=(${paths[@]+"${paths[@]}"})
         if [ -n "$INPUT_FAIL_ON" ]; then args+=(--fail-on "$INPUT_FAIL_ON"); fi
         if [ -n "$INPUT_ALLOW_UNTRACKED" ]; then
-          read -r -a allow <<< "$INPUT_ALLOW_UNTRACKED"
-          for a in "${allow[@]}"; do args+=(--allow-untracked "$a"); done
+          read -r -a allow <<< "$INPUT_ALLOW_UNTRACKED" || true
+          for a in ${allow[@]+"${allow[@]}"}; do args+=(--allow-untracked "$a"); done
         fi
         report="$RUNNER_TEMP/stale-skips.json"
         code=0
-        node "$ACTION_PATH/bin/stale-skips.js" "${args[@]}" ${extra[@]+"${extra[@]}"} --json="$report" || code=$?
+        node "$ACTION_PATH/bin/stale-skips.js" ${args[@]+"${args[@]}"} ${extra[@]+"${extra[@]}"} --json="$report" || code=$?
         if [ -f "$report" ]; then
           node -e 'const c = require(process.argv[1]).counts; for (const k of ["stale", "resolved_not_fixed", "untracked", "unknown", "blocked"]) console.log(`${k}=${c[k]}`);' "$report" >> "$GITHUB_OUTPUT"
         fi
