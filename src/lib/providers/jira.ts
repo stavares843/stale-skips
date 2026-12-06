@@ -2,6 +2,11 @@ import { LookupError, httpError } from '../http';
 import type { Judged, JudgeOptions, Provider, ProviderOptions, RawIssue } from '../provider';
 import type { Env } from '../types';
 
+function isLocalHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
 /** JIRA_BASE_URL without a trailing slash. Messages never repeat the value: it can hold a secret. */
 export function checkBaseUrl(value: unknown): string {
   let url: URL;
@@ -11,7 +16,11 @@ export function checkBaseUrl(value: unknown): string {
     throw new Error('JIRA_BASE_URL is not a valid URL');
   }
   if (url.username || url.password) throw new Error('JIRA_BASE_URL must not contain a user name or password');
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('JIRA_BASE_URL must start with https://');
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('JIRA_BASE_URL must start with https://, or http:// for a server on this machine');
+  // Credentials go with every request, so plain http:// is only for a server on this machine.
+  if (url.protocol === 'http:' && !isLocalHost(url.hostname)) {
+    throw new Error('JIRA_BASE_URL must use https://: credentials are not sent over http:// to another machine');
+  }
   if (url.search || url.hash) throw new Error('JIRA_BASE_URL must not have a query string or a fragment');
   return String(value).trim().replace(/\/+$/, '');
 }

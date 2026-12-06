@@ -35,6 +35,19 @@ test('not configured without a base URL or credentials', () => {
   assert.equal(jira.create({ JIRA_BASE_URL: 'https://example.atlassian.net/', JIRA_PAT: 'x' }).configured, true);
 });
 
+test('credentials never go over plain http:// to another machine', () => {
+  for (const url of ['http://jira.example.com', 'http://10.0.0.5:8080', 'http://localhost.example.com']) {
+    const p = jira.create({ JIRA_BASE_URL: url, JIRA_PAT: 'x' });
+    assert.equal(p.configured, false, url);
+    assert.match(p.missing!, /must use https:\/\/: credentials are not sent over http:\/\/ to another machine/);
+    assert.ok(!p.missing!.includes(url), 'the value is never repeated');
+  }
+  for (const url of ['http://localhost:8080', 'http://127.0.0.1:9', 'http://[::1]:8080', 'http://jira.localhost', 'https://jira.example.com']) {
+    assert.equal(jira.create({ JIRA_BASE_URL: url, JIRA_PAT: 'x' }).configured, true, url);
+  }
+  assert.match(jira.create({ JIRA_BASE_URL: 'ftp://jira.example.com', JIRA_PAT: 'x' }).missing!, /must start with https:\/\/, or http:\/\/ for a server on this machine/);
+});
+
 test('Cloud: Basic auth, v2 by default, done from the status category', async (t) => {
   const server = await mockJira(t);
   const p = jira.create({ JIRA_BASE_URL: `${server.url}/`, JIRA_EMAIL: 'qa@example.com', JIRA_API_TOKEN: 'tok-123' });

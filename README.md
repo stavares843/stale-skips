@@ -300,6 +300,10 @@ Credentials come from the environment and nowhere else.
 | Linear | `LINEAR_API_KEY`; `LINEAR_API_URL` to override the endpoint | the state type is `completed`; `canceled` is not fixed |
 | GitHub Issues | `GITHUB_TOKEN` (optional for public repositories); `GITHUB_API_URL` for GitHub Enterprise | the issue is `closed` as `completed`; `not_planned` and `duplicate` are not fixed |
 
+- **Jira** needs an `https://` `JIRA_BASE_URL`. Credentials go with every
+  request, so `http://` is accepted only for a server on the same machine
+  (`localhost`, `127.0.0.1`, `[::1]`); any other `http://` URL leaves Jira
+  not configured, and the summary says why.
 - **Jira** uses REST API v2 by default (`jiraApiVersion: 3` for v3) and reads
   the status category, which is what Jira itself uses for the green "Done"
   lozenge, so a workflow whose last status is called "Shipped" or "Released"
