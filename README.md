@@ -32,8 +32,10 @@ There is also a small GitHub Action wrapping the CLI.
 ## Install
 
 ```sh
-npm install --save-dev stale-skips
+npm install --save-dev github:stavares843/stale-skips
 ```
+
+Not on npm yet: the first npm release is on December 8, 2026.
 
 Node 20 or later. `@playwright/test` 1.42 or later is an optional peer
 dependency: the CLI does not need it. The package ships its own TypeScript
