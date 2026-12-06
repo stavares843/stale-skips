@@ -112,7 +112,7 @@ test('one-line if, condition false, string concatenation and a reason-only call'
 
 test('findFiles: folders find test files only, globs match any source file', () => {
   const rel = (list) => list.map((f) => path.relative(FIXTURES, f));
-  assert.deepEqual(rel(findFiles(['.'], FIXTURES)), ['checkout.cy.js', 'jest.test.js', 'mocha.spec.js', 'playwright.spec.ts', 'vitest.test.ts']);
+  assert.deepEqual(rel(findFiles(['.'], FIXTURES)), ['checkout.cy.js', 'component.test.jsx', 'jest.test.js', 'mocha.spec.js', 'playwright.spec.ts', 'vitest.test.ts']);
   assert.deepEqual(rel(findFiles(['*.cy.js', 'mocha.spec.js'], FIXTURES)), ['checkout.cy.js', 'mocha.spec.js']);
   assert.throws(() => findFiles(['missing'], FIXTURES), /no such file or folder: missing/);
 });
@@ -176,4 +176,25 @@ test('a modifier outside any test records the lines it applies to', () => {
   ].join('\n');
   const e = scanSource(src, 'x.spec.js', config);
   assert.deepEqual(e.map((x) => [x.line, x.scope]), [[2, { from: 1, to: 4 }], [3, undefined], [5, { from: 1, to: 5 }]]);
+});
+
+test('JSX text is not code: apostrophes, a lone backtick and closing tags', () => {
+  assert.deepEqual(scanFixture('component.test.jsx').map((e) => [e.line, e.refs]), [
+    [1, ['key:PROJ-50']],
+    [3, ['key:PROJ-51']],
+    [4, ['key:PROJ-52']],
+    [11, ['key:PROJ-53']],
+    [12, ['key:PROJ-54']],
+    [13, ['key:PROJ-55']],
+    [14, ['key:PROJ-56']],
+  ]);
+});
+
+test('a "<" that is not a JSX element stays punctuation', () => {
+  const ts = "const x = <Foo>bar; test.skip(true, 'PROJ-1');\nconst y = a < b; test.skip(true, 'PROJ-2');";
+  assert.deepEqual(scanSource(ts, 'x.spec.ts', config).map((e) => e.rawRefs.map(refId)), [['key:PROJ-1'], ['key:PROJ-2']]);
+  const tsx = "const f = <T,>(x: T) => x; test.skip(true, 'PROJ-3');\nconst g = <T extends object>(x: T) => x; test.skip(true, 'PROJ-4');";
+  assert.deepEqual(scanSource(tsx, 'x.spec.tsx', config).map((e) => e.rawRefs.map(refId)), [['key:PROJ-3'], ['key:PROJ-4']]);
+  assert.ok(tokenize('<div>a</div>').tokens.every((t) => t.type === 'jsx'));
+  assert.ok(!tokenize('<div>a</div>', { jsx: false }).tokens.some((t) => t.type === 'jsx'));
 });

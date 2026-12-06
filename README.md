@@ -425,8 +425,12 @@ UNKNOWN and the summary says why.
   `suite` and the `x` forms). A test function imported under another name
   (`const e2e = test.extend(...)`, then `e2e.skip(...)`) is not found by the
   scanner; the Playwright reporter in a real run still sees it. Dynamic titles
-  are shown as written. JSX with apostrophes is handled; very unusual syntax
-  may confuse it.
+  are shown as written. In `.js`, `.jsx` and `.tsx` files a JSX element is
+  read as one unit, so its text (an apostrophe, a lone backtick, the `/` of
+  `</div>`) is never taken for code; `.ts` files are read without JSX, since
+  `<T>x` is a type assertion there. A `<` that does not form a well-formed
+  tag, or an element that never closes, is treated as a plain `<`. Very
+  unusual syntax may still confuse it.
 - **List mode and conditions.** A conditional skip that Playwright evaluates
   at run time is reported in list mode whatever its condition would be. It
   is marked `conditional`. See [List mode](#list-mode) for the rest.
