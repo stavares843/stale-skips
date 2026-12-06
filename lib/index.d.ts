@@ -16,6 +16,8 @@ declare namespace StaleSkips {
     allowUntracked?: number | string | string[];
     /** Fail the run when any issue lookup did not produce a status. Default false. */
     failOnLookupError?: boolean;
+    /** Fail the run when the total time budget ran out before every issue was checked. Default false. */
+    failOnBudget?: boolean;
     /** Accept only keys with these prefixes, such as ['PROJ', 'ENG']. Strongly recommended. */
     projects?: string[];
     /** More prefixes that are never issue keys (ISO, UTF, SHA and others are built in). */
@@ -103,6 +105,8 @@ declare namespace StaleSkips {
     mode: 'run' | 'list' | 'scan';
     shard?: { current: number; total: number };
     counts: { total: number; stale: number; resolved_not_fixed: number; blocked: number; untracked: number; unknown: number; allowedUntracked: number };
+    /** Present when the time budget ran out: the labels of the issues left unchecked. */
+    budget?: { totalTimeout: number; starved: string[] };
     failures: string[];
     notes: string[];
     issues: Issue[];

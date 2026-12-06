@@ -324,6 +324,7 @@ The reporter takes these as its options; the CLI takes the same as flags.
 | `failOn` | `[]` | fail the run on any of `'stale'`, `'resolved_not_fixed'`, `'untracked'`, `'unknown'` |
 | `allowUntracked` | none | a number of untracked skips to allow, or file globs whose untracked skips do not count |
 | `failOnLookupError` | `false` | fail when any issue lookup did not return a status |
+| `failOnBudget` | `false` | fail when the time budget ran out before every issue was checked |
 | `projects` | all | accept only keys with these prefixes; strongly recommended |
 | `ignorePrefixes` | none | more prefixes that are never keys |
 | `linearTeams`, `jiraProjects` | none | route key prefixes to a provider |
@@ -348,9 +349,9 @@ any test runs. An unknown option name is a warning.
 
 - **The summary** above, printed at the end of the run.
 - **`stale-skips.json`**: every marked test with its bucket, file, line,
-  marker, reason and issue ids, and every issue with its status, resolution,
+  marker, reason and issue ids, every issue with its status, resolution,
   title, URL, whether it came from the cache, and the error when the lookup
-  failed. The shape is in `lib/index.d.ts` (`Report`).
+  failed, and `budget` with the issues the time budget left unchecked. The shape is in `lib/index.d.ts` (`Report`).
 - **`stale-skips.md`**: the counts and a table per bucket, with links to the
   issues and blocked tests folded into a `<details>` block. It is written to
   read well as a pull request comment, and is appended to
@@ -362,8 +363,9 @@ A lookup problem never fails the run unless you ask for it with
 `failOnLookupError` (or `failOn: ['unknown']`). The affected tests are
 UNKNOWN and the summary says why.
 
-- **Each issue is looked up once per run**, however many tests name it, with
-  up to four requests in flight.
+- **Each issue is looked up once per run**, however many tests name it.
+  Each provider has its own four requests in flight and runs beside the
+  others, so a slow Jira cannot hold up GitHub or Linear.
 - **Cache.** Successful lookups are kept for `cacheTtl` in a file outside your
   source tree, keyed by site and issue, so rerunning locally does not ask
   again. Errors are never cached. The file holds what the tracker answered
@@ -376,8 +378,13 @@ UNKNOWN and the summary says why.
   run; they are reported as `not sent`. A provider that is down costs one
   timeout, not one per issue. A 404 or 403 is about one issue and does not
   stop the others. Each provider has its own breaker.
-- **Time budget.** `totalTimeout` caps all lookups together; anything left
-  when it runs out is reported as `budget`.
+- **Time budget.** `totalTimeout` caps all lookups together. Since the
+  providers run side by side, each one gets the whole budget, not what a
+  slower one left over. Anything left when it runs out is reported as
+  `budget`, and the summary lists those issues in a `BUDGET:` line under the
+  counts, because a stale skip can hide behind any of them. They are
+  UNKNOWN; budget exhaustion fails the run only with `failOnBudget: true`
+  (`--fail-on-budget`), whatever `failOn` says.
 
 ## Limits
 

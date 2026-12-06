@@ -87,3 +87,51 @@ test('doneStatuses accepts a list or one per provider', () => {
   assert.throws(() => normaliseDoneStatuses({ gitlab: ['x'] }), /unknown provider/);
   assert.throws(() => normaliseDoneStatuses('Done'), /array/);
 });
+
+test('a slow provider cannot starve another; budget-starved issues are listed', async (t) => {
+  const { analyze } = require('../lib/analyze');
+  const { resolveOptions } = require('../lib/options');
+  const { formatText, formatMarkdown } = require('../lib/format');
+  const jira = await startMock(() => ({ status: 200, delay: 600, json: { fields: { summary: 's', status: { name: 'Open', statusCategory: { key: 'new' } } } } }));
+  const gh = await startMock(() => ({ status: 200, json: { state: 'closed', state_reason: 'completed', title: 't' } }));
+  t.after(() => Promise.all([jira.close(), gh.close()]));
+  const env = { JIRA_BASE_URL: jira.url, JIRA_PAT: 'pat-12345', GITHUB_API_URL: gh.url, LINEAR_API_URL: 'http://127.0.0.1:9' };
+  const entries = [];
+  for (let i = 1; i <= 12; i++) entries.push({ file: 'a', line: i, title: `j${i}`, kind: 'skip', rawRefs: [{ key: `PROJ-${i}` }] });
+  // The GitHub issue comes last: with one shared pool it waited behind every Jira lookup.
+  entries.push({ file: 'a', line: 99, title: 'gh', kind: 'skip', rawRefs: [{ provider: 'github', repo: 'o/r', number: 1 }] });
+
+  const config = resolveOptions({ cacheTtl: 0, timeout: 1000, totalTimeout: 1500, failOn: ['stale'] }, env);
+  const started = Date.now();
+  const report = await analyze(entries, config, { env });
+  assert.ok(Date.now() - started < 3000);
+  const ghIssue = report.issues.find((i) => i.provider === 'github');
+  assert.equal(ghIssue.status, 'closed', 'GitHub was asked at once, beside Jira');
+  assert.equal(report.counts.stale, 1);
+  assert.ok(report.budget.starved.length >= 1, 'the third Jira wave ran out of time');
+  assert.ok(report.budget.starved.every((l) => /^PROJ-\d+$/.test(l)));
+  assert.equal(report.budget.totalTimeout, 1500);
+  assert.deepEqual(report.failures, ['1 stale skip: the blocking issue is resolved'], 'budget does not fail the run by default');
+  assert.match(formatText(report), new RegExp(`\\n\\nBUDGET: ${report.budget.starved.length} issues? not checked, the total time budget of 1500 ms ran out: PROJ-`));
+  assert.match(formatMarkdown(report), /\*\*BUDGET: \d+ issues? not checked/);
+
+  const strict = await analyze(entries, resolveOptions({ cacheTtl: 0, timeout: 1000, totalTimeout: 1500, failOnBudget: true }, env), { env });
+  assert.match(strict.failures.join(), /issues? not checked: the total time budget of 1500 ms ran out/);
+  assert.throws(() => resolveOptions({ failOnBudget: 'yes' }, {}), /failOnBudget must be true or false/);
+});
+
+test('up to four requests per provider are in flight at once', async (t) => {
+  let inFlight = 0;
+  let most = 0;
+  const server = await startMock(async () => {
+    inFlight++;
+    most = Math.max(most, inFlight);
+    await new Promise((r) => setTimeout(r, 100));
+    inFlight--;
+    return { status: 200, json: { fields: { status: { name: 'Open', statusCategory: { key: 'new' } } } } };
+  });
+  t.after(() => server.close());
+  const providers = createProviders({ JIRA_BASE_URL: server.url, JIRA_PAT: 'pat' });
+  await lookupAll(jiraRefs(10), { providers });
+  assert.equal(most, 4);
+});

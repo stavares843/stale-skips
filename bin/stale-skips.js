@@ -21,6 +21,7 @@ Options:
   --fail-on <list>           exit 1 on any of: ${FAIL_ON.join(', ')} (comma separated)
   --allow-untracked <n|glob> untracked skips to allow: a count, or a file glob (repeatable)
   --fail-on-lookup-error     exit 1 when an issue could not be looked up
+  --fail-on-budget           exit 1 when the total time budget left issues unchecked
   --json[=file]              print the JSON report, or write it to file
   --markdown[=file]          print the markdown report, or write it to file
   --output-dir <dir>         also write stale-skips.json and stale-skips.md there
@@ -99,6 +100,7 @@ function parseArgs(argv) {
     else if (arg === '--fail-on') options.failOn = [...(options.failOn || []), ...splitList(next())];
     else if (arg === '--allow-untracked') allow.push(next());
     else if (arg === '--fail-on-lookup-error') options.failOnLookupError = true;
+    else if (arg === '--fail-on-budget') options.failOnBudget = true;
     else if (arg === '--no-step-summary') options.stepSummary = false;
     else if (arg === '--no-cache') options.cacheTtl = 0;
     else if (LIST_FLAGS[arg]) options[LIST_FLAGS[arg]] = splitList(next());

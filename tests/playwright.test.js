@@ -132,7 +132,9 @@ test('a mock that is down: the run still passes, and says why', { timeout: 180_0
   assert.equal(code, 0, output);
   const report = readReport();
   assert.equal(report.counts.stale, 0);
-  assert.ok(report.issues.some((i) => i.error && i.error.kind === 'not_sent'));
+  // Each provider's first wave fails on its own; anything after it is not sent.
+  assert.ok(report.issues.length > 0);
+  assert.ok(report.issues.every((i) => i.error && ['network', 'not_sent'].includes(i.error.kind)));
 });
 
 const SCOPING = {
