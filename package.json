@@ -1,0 +1,67 @@
+{
+  "name": "stale-skips",
+  "version": "0.1.0",
+  "description": "Find skipped and fixme tests whose blocking Jira, Linear or GitHub issue is already resolved. A Playwright reporter and a static scanner for Jest, Vitest, Mocha and Cypress.",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "bin": {
+    "stale-skips": "bin/stale-skips.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.mjs",
+      "default": "./lib/index.js"
+    },
+    "./reporter": {
+      "types": "./lib/reporter.d.ts",
+      "default": "./lib/reporter.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "bin",
+    "action.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "playwright",
+    "reporter",
+    "playwright-reporter",
+    "skip",
+    "fixme",
+    "skipped-tests",
+    "jira",
+    "linear",
+    "github-issues",
+    "jest",
+    "vitest",
+    "mocha",
+    "cypress"
+  ],
+  "license": "MIT",
+  "author": "Sara Tavares",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/stavares843/stale-skips.git"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "peerDependencies": {
+    "@playwright/test": ">=1.42.0"
+  },
+  "peerDependenciesMeta": {
+    "@playwright/test": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
+  }
+}
