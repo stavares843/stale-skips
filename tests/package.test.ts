@@ -75,3 +75,11 @@ test('the published types never import Playwright, an optional peer', () => {
   const asPlaywright: PlaywrightReporter = new Reporter({ cacheTtl: 0, outputDir: false });
   assert.equal(typeof asPlaywright.onEnd, 'function');
 });
+
+test('the action compiles with the TypeScript version the package builds with, into a temp folder', () => {
+  const action = fs.readFileSync(path.join(ROOT, 'action.yml'), 'utf8');
+  const pinned = [...action.matchAll(/typescript@([^\s"']+)/g)].map((m) => m[1]);
+  assert.deepEqual(pinned, [pkg.devDependencies.typescript.replace(/^[\^~]/, '')]);
+  assert.match(action, /--outDir "\$build"/);
+  assert.match(action, /mv "\$build" "\$ACTION_PATH\/dist"/);
+});

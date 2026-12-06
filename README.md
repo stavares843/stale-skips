@@ -207,7 +207,7 @@ or later. GitHub-hosted runners have it. On a self-hosted runner, add
 without it the step stops with a message saying so. The action does not set
 up Node itself, so it never changes the Node version your later steps use.
 The repository holds TypeScript source, so on its first step the action
-compiles itself with `npx typescript@6`, which needs access to the npm
+compiles itself with TypeScript 6.0.3 through `npx`, which needs access to the npm
 registry. `github-token` defaults
 to the workflow token, which is enough for issues in the same repository, and
 `GITHUB_REPOSITORY` gives `see #123` its repository.

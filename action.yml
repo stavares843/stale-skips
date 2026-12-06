@@ -93,12 +93,17 @@ runs:
           exit 2
         fi
         # The repository holds TypeScript source; a checkout of the action has no dist/ until it is compiled.
-        # Only the compiler is fetched, and type checking is left to the package's own CI.
+        # Only the pinned compiler is fetched, and type checking is left to the package's own CI.
         if [ ! -f "$ACTION_PATH/dist/bin/stale-skips.js" ]; then
-          npx --yes --package=typescript@6 -- tsc -p "$ACTION_PATH/tsconfig.json" --noCheck --declaration false >&2 || {
+          # Built in a temp folder beside dist/ and moved into place, so a failed build leaves no partial dist/.
+          build="$(mktemp -d "$ACTION_PATH/.dist-XXXXXX")" || exit 2
+          if ! npx --yes --package=typescript@6.0.3 -- tsc -p "$ACTION_PATH/tsconfig.json" --noCheck --declaration false --outDir "$build" >&2; then
+            rm -rf "$build"
             echo "stale-skips: could not compile the action" >&2
             exit 2
-          }
+          fi
+          rm -rf "$ACTION_PATH/dist"
+          mv "$build" "$ACTION_PATH/dist"
         fi
         paths=()
         extra=()
