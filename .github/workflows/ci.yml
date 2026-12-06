@@ -16,4 +16,16 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm install
       - run: npx playwright install --with-deps chromium
+      - run: npm run build
       - run: npm test
+  # The action runs from a plain checkout with no dist/, so it has to compile itself.
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: scan
+        uses: ./
+        with:
+          paths: tests/fixtures/scan
+          github-token: ''
+      - run: test -n "${{ steps.scan.outputs.untracked }}"
