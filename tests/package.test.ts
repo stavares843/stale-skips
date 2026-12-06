@@ -83,3 +83,10 @@ test('the action compiles with the TypeScript version the package builds with, i
   assert.match(action, /--outDir "\$build"/);
   assert.match(action, /mv "\$build" "\$ACTION_PATH\/dist"/);
 });
+
+test('packing builds first, publishing builds once before testing, and only the package ships', () => {
+  assert.equal(pkg.scripts.prepack, 'npm run build');
+  assert.doesNotMatch(pkg.scripts.prepublishOnly, /npm run build/, 'npm test builds already');
+  assert.match(pkg.scripts.test, /^npm run build &&/);
+  assert.deepEqual(pkg.files, ['dist', 'README.md', 'LICENSE'], 'action.yml runs from a checkout, never from the package');
+});
