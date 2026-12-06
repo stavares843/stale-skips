@@ -140,28 +140,44 @@ declare class StaleSkipsReporter implements Reporter {
 
   static StaleSkipsReporter: typeof StaleSkipsReporter;
   static default: typeof StaleSkipsReporter;
+}
+
+// The building blocks, attached to the reporter class at run time. Declared
+// in a namespace merged with the class so that both Reporter.analyze(...)
+// and, from ESM, import { analyze } from 'stale-skips' type-check.
+declare namespace StaleSkipsReporter {
+  type Options = StaleSkips.Options;
+  type Report = StaleSkips.Report;
+  type Issue = StaleSkips.Issue;
+  type MarkedTest = StaleSkips.MarkedTest;
+  type IssueRef = StaleSkips.IssueRef;
+  type Bucket = StaleSkips.Bucket;
+  type FailOn = StaleSkips.FailOn;
+  type ProviderName = StaleSkips.ProviderName;
+  type Env = Record<string, string | undefined>;
+
   /** Find issue references in text. */
-  static extractRefs(
+  function extractRefs(
     text: string,
     options?: { projects?: string[]; ignorePrefixes?: string[]; githubRepo?: string; githubRepoFromEnv?: string; githubHost?: string },
     context?: { comment?: boolean },
   ): StaleSkips.IssueRef[];
   /** Check options and fill in defaults. */
-  static resolveOptions(options?: StaleSkips.Options, env?: Record<string, string | undefined>): unknown;
+  function resolveOptions(options?: StaleSkips.Options, env?: Env): unknown;
   /** Find test files under paths and globs. */
-  static findFiles(patterns: string[], cwd: string): string[];
+  function findFiles(patterns: string[], cwd: string): string[];
   /** Scan test files for skips; pass the result of resolveOptions as config. */
-  static scanFiles(files: string[], config: unknown, cwd?: string): unknown[];
-  static scanSource(source: string, file: string, config: unknown): unknown[];
+  function scanFiles(files: string[], config: unknown, cwd?: string): unknown[];
+  function scanSource(source: string, file: string, config: unknown): unknown[];
   /** Look issues up and bucket the entries from scanFiles. */
-  static analyze(entries: unknown[], config: unknown, context?: { env?: Record<string, string | undefined>; mode?: 'run' | 'list' | 'scan' }): Promise<StaleSkips.Report>;
+  function analyze(entries: unknown[], config: unknown, context?: { env?: Env; mode?: 'run' | 'list' | 'scan' }): Promise<StaleSkips.Report>;
   /** env: the environment whose credentials are masked out; default process.env. */
-  static formatText(report: StaleSkips.Report, options?: { maxLines?: number; env?: Record<string, string | undefined> }): string;
-  static formatMarkdown(report: StaleSkips.Report, options?: { maxLines?: number; env?: Record<string, string | undefined> }): string;
-  static formatJson(report: StaleSkips.Report, options?: { env?: Record<string, string | undefined> }): string;
-  static writeReports(report: StaleSkips.Report, config: unknown, context?: { env?: Record<string, string | undefined>; cwd?: string }): { written: string[]; problems: string[] };
+  function formatText(report: StaleSkips.Report, options?: { maxLines?: number; env?: Env }): string;
+  function formatMarkdown(report: StaleSkips.Report, options?: { maxLines?: number; env?: Env }): string;
+  function formatJson(report: StaleSkips.Report, options?: { env?: Env }): string;
+  function writeReports(report: StaleSkips.Report, config: unknown, context?: { env?: Env; cwd?: string }): { written: string[]; problems: string[] };
   /** Hide credentials in text. */
-  static mask(text: string, env?: Record<string, string | undefined>): string;
+  function mask(text: string, env?: Env): string;
 }
 
 export = StaleSkipsReporter;
