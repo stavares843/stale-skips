@@ -155,9 +155,10 @@ declare class StaleSkipsReporter implements Reporter {
   static scanSource(source: string, file: string, config: unknown): unknown[];
   /** Look issues up and bucket the entries from scanFiles. */
   static analyze(entries: unknown[], config: unknown, context?: { env?: Record<string, string | undefined>; mode?: 'run' | 'list' | 'scan' }): Promise<StaleSkips.Report>;
-  static formatText(report: StaleSkips.Report, options?: { maxLines?: number }): string;
-  static formatMarkdown(report: StaleSkips.Report, options?: { maxLines?: number }): string;
-  static formatJson(report: StaleSkips.Report): string;
+  /** env: the environment whose credentials are masked out; default process.env. */
+  static formatText(report: StaleSkips.Report, options?: { maxLines?: number; env?: Record<string, string | undefined> }): string;
+  static formatMarkdown(report: StaleSkips.Report, options?: { maxLines?: number; env?: Record<string, string | undefined> }): string;
+  static formatJson(report: StaleSkips.Report, options?: { env?: Record<string, string | undefined> }): string;
   static writeReports(report: StaleSkips.Report, config: unknown, context?: { env?: Record<string, string | undefined>; cwd?: string }): { written: string[]; problems: string[] };
   /** Hide credentials in text. */
   static mask(text: string, env?: Record<string, string | undefined>): string;

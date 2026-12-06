@@ -39,3 +39,39 @@ test('LookupError messages are masked', () => {
     delete process.env.GITHUB_TOKEN;
   }
 });
+
+test('an injected env is masked everywhere, not only process.env', async (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { formatText, formatMarkdown, formatJson } = require('../lib/format');
+  const { analyze } = require('../lib/analyze');
+  const { resolveOptions } = require('../lib/options');
+  const { startMock } = require('./helpers/mock-server');
+  const secret = 'injected-pat-0451';
+  assert.equal(process.env.JIRA_PAT, undefined);
+  const env = { JIRA_PAT: secret, GITHUB_API_URL: 'http://127.0.0.1:9', LINEAR_API_URL: 'http://127.0.0.1:9' };
+
+  assert.equal(new LookupError('http', `x ${secret}`, { env }).message, 'x ***');
+
+  // A tracker that echoes the token back in its error message.
+  const jira = await startMock(() => ({ status: 404, json: { errorMessages: [`no issue for ${secret}`] } }));
+  t.after(() => jira.close());
+  env.JIRA_BASE_URL = jira.url;
+  // A cache file whose parse error quotes its content, which holds the token.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-mask-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cacheFile = path.join(dir, 'issues.json');
+  fs.writeFileSync(cacheFile, `${secret} not json`);
+
+  const config = resolveOptions({ cacheFile, cacheTtl: 60_000 }, env);
+  const report = await analyze([{ file: 'a', line: 1, title: 't', kind: 'skip', rawRefs: [{ key: 'PROJ-1' }] }], config, { env });
+  assert.match(report.issues[0].error.message, /no issue for \*\*\*/);
+  assert.ok(report.notes.some((n) => /cache file ignored/.test(n)));
+  assert.ok(!JSON.stringify(report).includes(secret), 'nothing in the report object');
+
+  const leaky = { ...report, notes: [`note ${secret}`], issues: report.issues.map((i) => ({ ...i, title: `title ${secret}` })) };
+  for (const out of [formatText(leaky, { env }), formatMarkdown(leaky, { env }), formatJson(leaky, { env })]) {
+    assert.ok(!out.includes(secret));
+  }
+});
