@@ -64,7 +64,7 @@ test('buckets the markers of a run and prints a summary', async (t) => {
   assert.equal(jira.requests.length, 4, 'one lookup per unique issue');
   const out = output();
   assert.match(out, /stale-skips: 5 marked tests, 4 issues checked/);
-  assert.match(out, /STALE: the blocking issue is resolved, turn these back on\n {2}checkout\.spec\.ts:10 {2}applies a discount {2}\[fixme\]\n {6}PROJ-1 {2}Done {2}"Summary of PROJ-1"/);
+  assert.match(out, /STALE: the blocking issue is resolved, turn these back on\n {2}tests\/fake-project\/checkout\.spec\.ts:10 {2}applies a discount {2}\[fixme\]\n {6}PROJ-1 {2}Done {2}"Summary of PROJ-1"/);
   assert.match(out, /PROJ-404 {2}not found: Jira PROJ-404: HTTP 404: Issue does not exist/);
   assert.match(out, /reason: "not supported here"/);
   assert.ok(!out.includes('super-secret-pat'));
