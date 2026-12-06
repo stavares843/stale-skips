@@ -10,6 +10,10 @@ const ISSUES = {
   1: { state: 'closed', state_reason: 'completed', title: 'Fixed bug', html_url: 'https://github.com/example/repo/issues/1' },
   2: { state: 'closed', state_reason: 'not_planned', title: 'Wontfix', html_url: 'https://github.com/example/repo/issues/2' },
   3: { state: 'open', state_reason: null, title: 'Still broken', html_url: 'https://github.com/example/repo/issues/3' },
+  // Pull requests, as the issues API returns them.
+  10: { state: 'closed', state_reason: null, title: 'Fix login', html_url: 'https://github.com/example/repo/pull/10', pull_request: { url: 'x', merged_at: '2026-11-01T10:00:00Z' } },
+  11: { state: 'closed', state_reason: null, title: 'Try a fix', html_url: 'https://github.com/example/repo/pull/11', pull_request: { url: 'x', merged_at: null } },
+  12: { state: 'open', state_reason: null, title: 'Draft fix', html_url: 'https://github.com/example/repo/pull/12', pull_request: { url: 'x', merged_at: null } },
 };
 
 async function mockGitHub(t) {
@@ -64,4 +68,28 @@ test('not found, no access, rate limits and a missing repository', async (t) => 
   await assert.rejects(github.create({ GITHUB_API_URL: server.url, GITHUB_TOKEN: 'bad' }).lookup({ repo: 'example/repo', number: 1 }, ctx), { kind: 'no_access' });
   await assert.rejects(p.lookup({ repo: undefined, number: 5 }, ctx), (err) => err.kind === 'invalid' && /owner\/repo#5/.test(err.message));
   assert.equal(server.requests.length, 4);
+});
+
+test('a pull request is done when merged; closed unmerged needs a decision', async (t) => {
+  const server = await mockGitHub(t);
+  const { lookupAll, createProviders } = require('../lib/lookup');
+  const { extractRefs } = require('../lib/keys');
+  const providers = createProviders({ GITHUB_API_URL: server.url });
+  const refs = extractRefs('https://github.com/example/repo/pull/10 https://github.com/example/repo/pull/11 https://github.com/example/repo/pull/12');
+  assert.equal(refs.length, 3);
+  const results = await lookupAll(refs, { providers });
+  const pick = (n) => {
+    const r = results.get(`github:example/repo#${n}`);
+    return { status: r.status, done: r.done, notFixed: r.notFixed, resolution: r.resolution };
+  };
+  assert.deepEqual(pick(10), { status: 'closed', done: true, notFixed: false, resolution: 'merged' });
+  assert.deepEqual(pick(11), { status: 'closed', done: false, notFixed: true, resolution: 'closed-unmerged' });
+  assert.deepEqual(pick(12), { status: 'open', done: false, notFixed: false, resolution: undefined });
+  // The pull request path is looked up through the issues API.
+  assert.deepEqual(server.requests.map((r) => r.path).sort(), ['/repos/example/repo/issues/10', '/repos/example/repo/issues/11', '/repos/example/repo/issues/12']);
+
+  const { classify } = require('../lib/classify');
+  const { resolveOptions } = require('../lib/options');
+  const tests = [10, 11, 12].map((n) => ({ file: 'a.spec.ts', line: n, title: `t${n}`, kind: 'skip', refs: [`github:example/repo#${n}`] }));
+  assert.deepEqual(classify(tests, results, resolveOptions({ cacheTtl: 0 }, {})).tests.map((x) => x.bucket), ['stale', 'resolved_not_fixed', 'blocked']);
 });

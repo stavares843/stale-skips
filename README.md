@@ -290,8 +290,11 @@ Credentials come from the environment and nowhere else.
   canceled issue is RESOLVED_NOT_FIXED.
 - **GitHub** reports the `state_reason`: an issue closed as `not_planned` or
   `duplicate` is RESOLVED_NOT_FIXED, because a test blocked by it needs a
-  decision, not just a re-enable. Without `GITHUB_TOKEN` the API allows 60
-  lookups an hour.
+  decision, not just a re-enable. A pull request (`.../pull/7`, or a number
+  that turns out to be one) is done when it was merged, with resolution
+  `merged`; one closed without merging is `closed-unmerged` and
+  RESOLVED_NOT_FIXED. Without `GITHUB_TOKEN` the API allows 60 lookups an
+  hour.
 - `doneStatuses: ['Done', 'Released']` replaces the built-in notion with a
   list of status names, for every provider or per provider:
   `{ jira: ['Released'], linear: ['Merged'] }`.
