@@ -1,0 +1,134 @@
+'use strict';
+
+// Runs real Playwright (chromium) on tests/playwright/skips.pw.js with this
+// reporter, against a local mock Jira and GitHub. Nothing leaves the machine.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { startMock } = require('./helpers/mock-server');
+const { cleanEnv } = require('./helpers/env');
+
+const JIRA = { 'PROJ-1': ['Done', 'done'], 'PROJ-2': ['In Progress', 'indeterminate'], 'PROJ-3': ['Done', 'done'] };
+
+function runPlaywright(env, args = []) {
+  const cli = require.resolve('@playwright/test/cli');
+  const config = path.join(__dirname, 'playwright', 'playwright.config.js');
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [cli, 'test', '-c', config, ...args], { env, cwd: path.join(__dirname, '..') });
+    let output = '';
+    child.stdout.on('data', (d) => { output += d; });
+    child.stderr.on('data', (d) => { output += d; });
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, output }));
+  });
+}
+
+async function setup(t, options = {}) {
+  const jira = await startMock((req) => {
+    const key = decodeURIComponent(req.path.split('/').pop());
+    const s = JIRA[key];
+    if (!s) return { status: 404, json: { errorMessages: ['Issue does not exist or you do not have permission to see it.'] } };
+    return { status: 200, json: { key, fields: { summary: `About ${key}`, status: { name: s[0], statusCategory: { key: s[1] } } } } };
+  });
+  const github = await startMock((req) => (req.path === '/repos/example/repo/issues/7'
+    ? { status: 200, json: { state: 'closed', state_reason: 'not_planned', title: 'Suite flake', html_url: 'https://github.com/example/repo/issues/7' } }
+    : { status: 404, json: { message: 'Not Found' } }));
+  t.after(() => Promise.all([jira.close(), github.close()]));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-pw-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = cleanEnv({
+    JIRA_BASE_URL: jira.url,
+    JIRA_EMAIL: 'qa@example.com',
+    JIRA_API_TOKEN: 'e2e-secret-token',
+    GITHUB_API_URL: github.url,
+    PW_OUTPUT_DIR: path.join(dir, 'test-results'),
+    STALE_SKIPS_TEST_OPTIONS: JSON.stringify({ cacheTtl: 0, outputDir: path.join(dir, 'report'), ...options }),
+  });
+  const readReport = (name = 'stale-skips.json') => JSON.parse(fs.readFileSync(path.join(dir, 'report', name), 'utf8'));
+  return { jira, github, env, readReport };
+}
+
+const buckets = (report) => Object.fromEntries(report.tests.map((t) => [t.title, t.bucket]));
+
+const EXPECTED = {
+  'static fixme, waiting on PROJ-1': 'stale',
+  'runtime skip': 'blocked',
+  'runtime skip, issue in an annotation': 'stale',
+  'suite › inner': 'stale',
+  'no reason given': 'untracked',
+  'known bug': 'unknown',
+};
+
+test('a real run: every marker bucketed, failOn stale fails the run', { timeout: 180_000 }, async (t) => {
+  const { jira, env, readReport } = await setup(t, { failOn: ['stale'] });
+  const { code, output } = await runPlaywright(env);
+  assert.equal(code, 1, output);
+  assert.match(output, /2 passed/);
+  assert.match(output, /5 skipped/);
+  assert.match(output, /stale-skips: 6 marked tests, 5 issues checked/);
+  assert.match(output, /failing the run: 3 stale skips/);
+  assert.ok(!output.includes('e2e-secret-token'));
+
+  const report = readReport();
+  assert.equal(report.mode, 'run');
+  assert.deepEqual(buckets(report), EXPECTED);
+  // The describe-level skip names no issue; the comment above it does.
+  const inner = report.tests.find((x) => x.title === 'suite › inner');
+  assert.deepEqual(inner.refs, ['github:example/repo#7']);
+  assert.equal(report.issues.find((i) => i.id === 'github:example/repo#7').resolution, 'not_planned');
+  assert.equal(new Set(jira.requests.map((r) => r.path)).size, jira.requests.length, 'each issue looked up once');
+});
+
+test('list mode: nothing runs, runtime skips are found by reading the files', { timeout: 180_000 }, async (t) => {
+  const { env, readReport } = await setup(t, { failOn: ['stale'] });
+  const { code, output } = await runPlaywright(env, ['--list']);
+  assert.equal(code, 1, 'failOn works in list mode too');
+  assert.match(output, /Total: 7 tests in 1 file/);
+  assert.match(output, /\(list mode\)/);
+  const report = readReport();
+  assert.equal(report.mode, 'list');
+  assert.deepEqual(buckets(report), EXPECTED);
+  const origins = Object.fromEntries(report.tests.map((x) => [x.title, x.origin]));
+  assert.equal(origins['static fixme, waiting on PROJ-1'], 'list');
+  assert.equal(origins['suite › inner'], 'list');
+  assert.equal(origins['runtime skip'], 'scan');
+  assert.equal(origins['known bug'], 'scan');
+  // A skip found in a test body is reported at the test, as in a real run.
+  const lines = (r) => Object.fromEntries(r.tests.map((x) => [x.title, x.line]));
+  assert.deepEqual(lines(report)['runtime skip'], 12);
+});
+
+test('list mode without reading the files sees only the static markers', { timeout: 180_000 }, async (t) => {
+  const { env, readReport } = await setup(t, { scanSources: false });
+  const { code } = await runPlaywright(env, ['--list']);
+  assert.equal(code, 0);
+  assert.deepEqual(buckets(readReport()), {
+    'static fixme, waiting on PROJ-1': 'stale',
+    // Without the comment, the describe-level skip names no issue.
+    'suite › inner': 'untracked',
+  });
+});
+
+test('a shard writes its own report files', { timeout: 180_000 }, async (t) => {
+  const { env, readReport } = await setup(t);
+  const { code, output } = await runPlaywright(env, ['--shard=1/2']);
+  assert.equal(code, 0, output);
+  assert.match(output, /shard 1 of 2/);
+  const report = readReport('stale-skips-shard-1-of-2.json');
+  assert.deepEqual(report.shard, { current: 1, total: 2 });
+});
+
+test('a mock that is down: the run still passes, and says why', { timeout: 180_000 }, async (t) => {
+  const { env, readReport } = await setup(t, { failOn: ['stale'], timeout: 500 });
+  env.JIRA_BASE_URL = 'http://127.0.0.1:9';
+  env.GITHUB_API_URL = 'http://127.0.0.1:9';
+  const { code, output } = await runPlaywright(env);
+  assert.equal(code, 0, output);
+  const report = readReport();
+  assert.equal(report.counts.stale, 0);
+  assert.ok(report.issues.some((i) => i.error && i.error.kind === 'not_sent'));
+});
