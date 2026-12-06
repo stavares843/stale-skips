@@ -1,0 +1,142 @@
+import type { FullConfig, FullResult, Reporter, Suite } from '@playwright/test/reporter';
+
+declare namespace StaleSkips {
+  type Bucket = 'stale' | 'blocked' | 'untracked' | 'unknown';
+  type FailOn = 'stale' | 'untracked' | 'unknown';
+  type ProviderName = 'jira' | 'linear' | 'github';
+
+  /**
+   * Reporter and CLI options. Credentials are never options: they are read
+   * from JIRA_EMAIL, JIRA_API_TOKEN, JIRA_PAT, LINEAR_API_KEY and GITHUB_TOKEN.
+   */
+  interface Options {
+    /** Fail the run when any of these buckets is not empty. Default []: only report. */
+    failOn?: FailOn | FailOn[];
+    /** Untracked skips that do not count for failOn 'untracked': a number allowed, or file globs. */
+    allowUntracked?: number | string | string[];
+    /** Fail the run when any issue lookup did not produce a status. Default false. */
+    failOnLookupError?: boolean;
+    /** Accept only keys with these prefixes, such as ['PROJ', 'ENG']. */
+    projects?: string[];
+    /** More prefixes that are never issue keys (ISO, UTF, SHA and others are built in). */
+    ignorePrefixes?: string[];
+    /** Key prefixes that belong to Linear. */
+    linearTeams?: string[];
+    /** Key prefixes that belong to Jira. */
+    jiraProjects?: string[];
+    /** The repository a bare #123 or GH-123 points at. Default $GITHUB_REPOSITORY. */
+    githubRepo?: string;
+    /** Status names that count as resolved, replacing each provider's own notion. */
+    doneStatuses?: string[] | Partial<Record<ProviderName, string[]>>;
+    /** Jira REST API version. Default 2. */
+    jiraApiVersion?: 2 | 3;
+    /** Annotation types whose description names an issue. Default ['issue', 'jira', 'blocked-by', 'linear', 'github']. */
+    annotationTypes?: string[];
+    /** Milliseconds per request. Default 10000. */
+    timeout?: number;
+    /** Milliseconds for all lookups together. Default 30000. */
+    totalTimeout?: number;
+    /** Folder for stale-skips.json and stale-skips.md, or false for none. Default 'stale-skips-report' (reporter), false (CLI). */
+    outputDir?: string | false;
+    /** Cache file. Default node_modules/.cache/stale-skips/issues.json. */
+    cacheFile?: string;
+    /** Milliseconds a looked-up status is reused; 0 turns the cache off. Default 900000. */
+    cacheTtl?: number;
+    /** Append the markdown report to $GITHUB_STEP_SUMMARY when it is set. Default true. */
+    stepSummary?: boolean;
+    /** Also read the test files: comments next to skips, and runtime skips in list mode. Default true. */
+    scanSources?: boolean;
+    /** Tests listed per bucket in the printed summary and the markdown. Default 50. */
+    maxLines?: number;
+  }
+
+  interface Issue {
+    id: string;
+    label: string;
+    provider: ProviderName;
+    providerLabel: string;
+    found: boolean;
+    status?: string;
+    done?: boolean;
+    /** Jira resolution name, Linear 'completed' or 'canceled', GitHub state_reason. */
+    resolution?: string;
+    title?: string;
+    url?: string;
+    cached?: boolean;
+    error?: {
+      kind: 'not_found' | 'no_access' | 'not_configured' | 'invalid' | 'http' | 'network' | 'timeout' | 'budget' | 'not_sent';
+      message: string;
+    };
+  }
+
+  interface MarkedTest {
+    bucket: Bucket;
+    file: string;
+    line?: number;
+    column?: number;
+    title: string;
+    kind: 'skip' | 'fixme' | 'fail';
+    reason?: string;
+    /** Issue ids, keys of Report.issues. */
+    refs: string[];
+    /** 'run' and 'list' come from Playwright, 'scan' from reading the file. */
+    origin: 'run' | 'list' | 'scan';
+    projects?: string[];
+    conditional?: boolean;
+    condition?: string;
+    allowed?: boolean;
+    markerLine?: number;
+  }
+
+  interface Report {
+    tool: 'stale-skips';
+    version: 1;
+    generatedAt: string;
+    mode: 'run' | 'list' | 'scan';
+    shard?: { current: number; total: number };
+    counts: { total: number; stale: number; blocked: number; untracked: number; unknown: number; allowedUntracked: number };
+    failures: string[];
+    notes: string[];
+    issues: Issue[];
+    tests: MarkedTest[];
+    files?: number;
+  }
+
+  interface IssueRef {
+    provider?: ProviderName;
+    key?: string;
+    repo?: string;
+    number?: number;
+  }
+}
+
+declare class StaleSkipsReporter implements Reporter {
+  constructor(options?: StaleSkips.Options);
+  printsToStdio(): boolean;
+  onBegin(config: FullConfig, suite: Suite): void;
+  onEnd(result: FullResult): Promise<{ status?: FullResult['status'] } | undefined>;
+  /** The report of the last run, after onEnd. */
+  report?: StaleSkips.Report;
+
+  static StaleSkipsReporter: typeof StaleSkipsReporter;
+  static default: typeof StaleSkipsReporter;
+  /** Find issue references in text. */
+  static extractRefs(text: string, options?: { projects?: string[]; ignorePrefixes?: string[]; githubRepo?: string; githubHost?: string }): StaleSkips.IssueRef[];
+  /** Check options and fill in defaults. */
+  static resolveOptions(options?: StaleSkips.Options, env?: Record<string, string | undefined>): unknown;
+  /** Find test files under paths and globs. */
+  static findFiles(patterns: string[], cwd: string): string[];
+  /** Scan test files for skips; pass the result of resolveOptions as config. */
+  static scanFiles(files: string[], config: unknown, cwd?: string): unknown[];
+  static scanSource(source: string, file: string, config: unknown): unknown[];
+  /** Look issues up and bucket the entries from scanFiles. */
+  static analyze(entries: unknown[], config: unknown, context?: { env?: Record<string, string | undefined>; mode?: 'run' | 'list' | 'scan' }): Promise<StaleSkips.Report>;
+  static formatText(report: StaleSkips.Report, options?: { maxLines?: number }): string;
+  static formatMarkdown(report: StaleSkips.Report, options?: { maxLines?: number }): string;
+  static formatJson(report: StaleSkips.Report): string;
+  static writeReports(report: StaleSkips.Report, config: unknown, context?: { env?: Record<string, string | undefined>; cwd?: string }): { written: string[]; problems: string[] };
+  /** Hide credentials in text. */
+  static mask(text: string, env?: Record<string, string | undefined>): string;
+}
+
+export = StaleSkipsReporter;
