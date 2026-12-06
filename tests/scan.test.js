@@ -116,3 +116,52 @@ test('findFiles: folders find test files only, globs match any source file', () 
   assert.deepEqual(rel(findFiles(['*.cy.js', 'mocha.spec.js'], FIXTURES)), ['checkout.cy.js', 'mocha.spec.js']);
   assert.throws(() => findFiles(['missing'], FIXTURES), /no such file or folder: missing/);
 });
+
+test('only comments in the call head and directly above it name the blocker', () => {
+  const src = [
+    "test.fixme('static', async () => { // PROJ-1 after the brace is body",
+    '  // regression guard for PROJ-2',
+    '});',
+    "test.describe.skip('suite', () => {",
+    "  test('inner', async () => {",
+    '    // this verifies PROJ-3',
+    '  });',
+    '});',
+    "test('runtime', async () => {",
+    '  // PROJ-4 is why',
+    '  test.skip(); // and PROJ-5',
+    '  // PROJ-6 is below the call',
+    '});',
+    "test.skip('head', /* PROJ-7 */ async () => {});",
+    'foo(); // PROJ-8 trails code on the line above',
+    "test.skip('after code', () => {});",
+    "test.skip('one line', async () => {}); // PROJ-9 after a callback",
+  ].join('\n');
+  const got = scanSource(src, 'x.spec.js', config).map((e) => [e.line, e.rawRefs.map(refId), e.commentRefs.map(refId)]);
+  assert.deepEqual(got, [
+    [1, [], []],
+    [4, [], []],
+    [11, ['key:PROJ-4', 'key:PROJ-5'], ['key:PROJ-4', 'key:PROJ-5']],
+    [14, ['key:PROJ-7'], ['key:PROJ-7']],
+    [16, [], []],
+    [17, [], []],
+  ]);
+});
+
+test('a comment above beats a key in the title; the title is the fallback', () => {
+  const src = [
+    '// Blocked by PROJ-1',
+    "it.skip('covers PROJ-2', () => {});",
+    "it.skip('only the title PROJ-3', () => {});",
+    "test.describe('suite PROJ-4', () => {",
+    "  test.skip(true, 'PROJ-5');",
+    '});',
+  ].join('\n');
+  assert.deepEqual(scanSource(src, 'x.spec.js', config).map((e) => e.rawRefs.map(refId)), [['key:PROJ-1'], ['key:PROJ-3'], ['key:PROJ-5']]);
+});
+
+test('a bare #N in a comment is never an issue, even after a context word', () => {
+  const cfg = resolveOptions({ cacheTtl: 0, githubRepo: 'example/app' }, {});
+  const src = "// see #4, step #5, example/repo#6\ntest.skip(true, 'see #7');";
+  assert.deepEqual(scanSource(src, 'x.spec.js', cfg)[0].rawRefs.map(refId), ['github:example/app#7', 'github:example/repo#6']);
+});

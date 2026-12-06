@@ -8,7 +8,7 @@ const options = JSON.parse(process.env.STALE_SKIPS_TEST_OPTIONS || '{}');
 
 module.exports = defineConfig({
   testDir: __dirname,
-  testMatch: '*.pw.js',
+  testMatch: process.env.PW_TEST_MATCH || 'skips.pw.js',
   outputDir: process.env.PW_OUTPUT_DIR,
   workers: 1,
   retries: 0,

@@ -201,16 +201,25 @@ test('checkout', { annotation: { type: 'blocked-by', description: 'PROJ-123' } }
 // 3. in a tag
 test('checkout', { tag: '@PROJ-123' }, async () => { /* ... */ });
 
-// 4. in a comment on the skip's line or right above it (read from the file)
+// 4. in a comment in the skip call itself, or in the comment block directly
+//    above it (read from the file)
 // PROJ-123: the payment iframe never loads on webkit
 test.skip(browserName === 'webkit');
 ```
 
+Only those comments count: the ones between the call's name and the `{` that
+opens its callback (or its closing parenthesis, plus a comment after it on the
+same line, when it has no callback), and the comment block directly above it.
+Comments inside a test or `describe` body are about the code there, such as
+`// regression guard for PROJ-9`, and are never read as the blocker. A
+comment never gives a bare `#123`; write `owner/repo#123` or the URL.
+
 Annotations and tags on a `describe` apply to every test in it, as in
 Playwright. For Jest, Mocha and Cypress, whose skips take no reason, the title
 is read too: `it.skip('adds an item (PROJ-10)', ...)`. A title is read only
-when nothing else names an issue, because a title can also name the ticket the
-test covers rather than the one blocking it.
+when nothing else names an issue (no reason, annotation, tag or comment),
+because a title can also name the ticket the test covers rather than the one
+blocking it.
 
 Supported forms:
 

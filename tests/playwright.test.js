@@ -132,3 +132,25 @@ test('a mock that is down: the run still passes, and says why', { timeout: 180_0
   assert.equal(report.counts.stale, 0);
   assert.ok(report.issues.some((i) => i.error && i.error.kind === 'not_sent'));
 });
+
+const SCOPING = {
+  'static fixme, body comment is not the blocker': 'untracked',
+  'skipped suite › s1': 'untracked',
+  'runtime skip, comment above names it': 'stale',
+  'covers PROJ-2': 'stale',
+};
+
+for (const args of [[], ['--list']]) {
+  test(`comments inside a test or describe body are not the blocker (${args.length ? 'list' : 'run'} mode)`, { timeout: 180_000 }, async (t) => {
+    const { env, readReport } = await setup(t);
+    env.PW_TEST_MATCH = 'scoping.pw.js';
+    const { code, output } = await runPlaywright(env, args);
+    assert.equal(code, 0, output);
+    const report = readReport();
+    assert.deepEqual(buckets(report), SCOPING);
+    // A comment above the call comes before the title: the title names the
+    // ticket the test covers, the comment the one blocking it.
+    assert.deepEqual(report.tests.find((x) => x.title === 'covers PROJ-2').refs, ['jira:PROJ-1']);
+    assert.ok(!report.issues.some((i) => i.provider === 'github'), 'step #4 in a comment is not an issue');
+  });
+}
