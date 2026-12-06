@@ -376,8 +376,11 @@ UNKNOWN and the summary says why.
 - **Circuit breaker.** The first network error, timeout, 5xx or rate-limit
   answer from a provider stops all further calls to that provider for the
   run; they are reported as `not sent`. A provider that is down costs one
-  timeout, not one per issue. A 404 or 403 is about one issue and does not
-  stop the others. Each provider has its own breaker.
+  timeout, not one per issue. A rate limit is any 429, a GitHub 403 with
+  `x-ratelimit-remaining: 0`, a `retry-after` header or a "secondary rate
+  limit" message, and a Linear answer whose error code is `RATELIMITED`. Any
+  other 404 or 403 is about one issue and does not stop the others. Each
+  provider has its own breaker.
 - **Time budget.** `totalTimeout` caps all lookups together. Since the
   providers run side by side, each one gets the whole budget, not what a
   slower one left over. Anything left when it runs out is reported as

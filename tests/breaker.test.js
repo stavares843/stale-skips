@@ -135,3 +135,60 @@ test('up to four requests per provider are in flight at once', async (t) => {
   await lookupAll(jiraRefs(10), { providers });
   assert.equal(most, 4);
 });
+
+// Every way a provider says it is overloaded or rate limited stops further
+// calls to it: at most one wave of four requests is sent, the rest are not.
+async function expectTrip(t, providerEnv, refs, answer) {
+  const server = await startMock(() => answer);
+  t.after(() => server.close());
+  const providers = createProviders(providerEnv(server.url));
+  const results = await lookupAll(refs, { providers });
+  assert.ok(server.requests.length <= 4, `sent ${server.requests.length}`);
+  const kinds = [...results.values()].map((x) => x.error && x.error.kind);
+  assert.equal(kinds.filter((k) => k === 'not_sent').length, refs.length - server.requests.length);
+  return results;
+}
+
+const ghRefs = (n) => Array.from({ length: n }, (_, i) => ({ provider: 'github', repo: 'example/repo', number: i + 1 }));
+const linRefs = (n) => Array.from({ length: n }, (_, i) => ({ provider: 'linear', key: `ENG-${i + 1}` }));
+const jiraEnv = (url) => ({ JIRA_BASE_URL: url, JIRA_PAT: 'pat' });
+const ghEnv = (url) => ({ GITHUB_API_URL: url });
+const linEnv = (url) => ({ LINEAR_API_KEY: 'k', LINEAR_API_URL: url });
+
+test('breaker: a raw 5xx trips it even when the provider reads the body as something else', async (t) => {
+  const results = await expectTrip(t, linEnv, linRefs(8), { status: 500, json: { errors: [{ message: 'Entity not found' }] } });
+  assert.ok([...results.values()].some((r) => r.error.kind === 'not_found'));
+});
+
+test('breaker: a 429 trips it', async (t) => {
+  const results = await expectTrip(t, jiraEnv, jiraRefs(8), { status: 429, json: {} });
+  assert.ok([...results.values()].some((r) => r.error.kind === 'http' && /HTTP 429/.test(r.error.message)));
+});
+
+test('breaker: GitHub 403 with x-ratelimit-remaining 0 trips it', async (t) => {
+  await expectTrip(t, ghEnv, ghRefs(8), { status: 403, headers: { 'x-ratelimit-remaining': '0' }, json: { message: 'API rate limit exceeded' } });
+});
+
+test('breaker: GitHub 403 with retry-after trips it', async (t) => {
+  const results = await expectTrip(t, ghEnv, ghRefs(8), { status: 403, headers: { 'retry-after': '60' }, json: { message: 'slow down' } });
+  assert.ok([...results.values()].some((r) => /rate limited \(HTTP 403\)/.test(r.error.message)));
+});
+
+test('breaker: GitHub 403 with a secondary rate limit message trips it', async (t) => {
+  await expectTrip(t, ghEnv, ghRefs(8), { status: 403, json: { message: 'You have exceeded a secondary rate limit. Please wait a few minutes.' } });
+});
+
+test('breaker: a plain GitHub 403 is about one issue and does not trip it', async (t) => {
+  const server = await startMock(() => ({ status: 403, json: { message: 'Resource not accessible by integration' } }));
+  t.after(() => server.close());
+  const results = await lookupAll(ghRefs(8), { providers: createProviders(ghEnv(server.url)) });
+  assert.equal(server.requests.length, 8);
+  assert.ok([...results.values()].every((r) => r.error.kind === 'no_access'));
+});
+
+test('breaker: Linear RATELIMITED trips it, with HTTP 429 or 400', async (t) => {
+  for (const status of [429, 400]) {
+    const results = await expectTrip(t, linEnv, linRefs(8), { status, json: { errors: [{ message: 'Rate limit exceeded', extensions: { code: 'RATELIMITED' } }] } });
+    assert.ok([...results.values()].some((r) => r.error.kind === 'http' && /rate limited/.test(r.error.message)));
+  }
+});
