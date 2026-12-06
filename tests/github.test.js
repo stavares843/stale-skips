@@ -1,0 +1,63 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const github = require('../lib/providers/github');
+const { request } = require('../lib/http');
+const { startMock } = require('./helpers/mock-server');
+
+const ISSUES = {
+  1: { state: 'closed', state_reason: 'completed', title: 'Fixed bug', html_url: 'https://github.com/example/repo/issues/1' },
+  2: { state: 'closed', state_reason: 'not_planned', title: 'Wontfix', html_url: 'https://github.com/example/repo/issues/2' },
+  3: { state: 'open', state_reason: null, title: 'Still broken', html_url: 'https://github.com/example/repo/issues/3' },
+};
+
+async function mockGitHub(t) {
+  const server = await startMock((req) => {
+    const m = req.path.match(/^\/repos\/example\/repo\/issues\/(\d+)$/);
+    if (req.path.startsWith('/repos/example/private/')) return { status: 404, json: { message: 'Not Found' } };
+    if (req.path.startsWith('/repos/example/limited/')) {
+      return { status: 403, headers: { 'x-ratelimit-remaining': '0' }, json: { message: 'API rate limit exceeded' } };
+    }
+    if (req.headers.authorization === 'Bearer bad') return { status: 401, json: { message: 'Bad credentials' } };
+    if (!m || !ISSUES[m[1]]) return { status: 404, json: { message: 'Not Found' } };
+    return { status: 200, json: { number: Number(m[1]), ...ISSUES[m[1]] } };
+  });
+  t.after(() => server.close());
+  return server;
+}
+
+const ctx = { request: (url, init) => request(url, { ...init, timeout: 2000 }) };
+
+test('closed issues are done, with completed and not_planned told apart', async (t) => {
+  const server = await mockGitHub(t);
+  const p = github.create({ GITHUB_API_URL: server.url, GITHUB_TOKEN: 'gh-token' });
+  const fixed = await p.lookup({ repo: 'example/repo', number: 1 }, ctx);
+  assert.deepEqual(fixed, { status: 'closed', done: true, resolution: 'completed', title: 'Fixed bug', url: 'https://github.com/example/repo/issues/1' });
+  const dropped = await p.lookup({ repo: 'example/repo', number: 2 }, ctx);
+  assert.equal(dropped.resolution, 'not_planned');
+  const open = await p.lookup({ repo: 'example/repo', number: 3 }, ctx);
+  assert.equal(open.done, false);
+  assert.equal(server.requests[0].path, '/repos/example/repo/issues/1');
+  assert.equal(server.requests[0].headers.authorization, 'Bearer gh-token');
+  assert.equal(server.requests[0].headers['x-github-api-version'], '2022-11-28');
+  assert.ok(server.requests[0].headers['user-agent']);
+});
+
+test('works without a token, for public repositories', async (t) => {
+  const server = await mockGitHub(t);
+  const p = github.create({ GITHUB_API_URL: server.url });
+  assert.equal((await p.lookup({ repo: 'example/repo', number: 3 }, ctx)).status, 'open');
+  assert.equal(server.requests[0].headers.authorization, undefined);
+});
+
+test('not found, no access, rate limits and a missing repository', async (t) => {
+  const server = await mockGitHub(t);
+  const p = github.create({ GITHUB_API_URL: server.url });
+  await assert.rejects(p.lookup({ repo: 'example/repo', number: 99 }, ctx), { kind: 'not_found' });
+  await assert.rejects(p.lookup({ repo: 'example/private', number: 1 }, ctx), { kind: 'not_found' });
+  await assert.rejects(p.lookup({ repo: 'example/limited', number: 1 }, ctx), (err) => err.kind === 'http' && err.status === 429);
+  await assert.rejects(github.create({ GITHUB_API_URL: server.url, GITHUB_TOKEN: 'bad' }).lookup({ repo: 'example/repo', number: 1 }, ctx), { kind: 'no_access' });
+  await assert.rejects(p.lookup({ repo: undefined, number: 5 }, ctx), (err) => err.kind === 'invalid' && /owner\/repo#5/.test(err.message));
+  assert.equal(server.requests.length, 4);
+});
