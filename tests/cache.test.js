@@ -1,0 +1,75 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { Cache, defaultCacheFile } = require('../lib/cache');
+const { lookupAll, createProviders } = require('../lib/lookup');
+const { startMock } = require('./helpers/mock-server');
+
+function tmpFile(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-cache-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return path.join(dir, 'nested', 'issues.json');
+}
+
+test('stores, reads back and expires entries', (t) => {
+  const file = tmpFile(t);
+  let now = 1_000_000;
+  const a = new Cache({ file, ttl: 60_000, now: () => now });
+  a.set('https://example.atlassian.net', 'jira:PROJ-1', { status: 'Done', done: true });
+  assert.equal(a.save(), undefined);
+  assert.equal((fs.statSync(file).mode & 0o777).toString(8), '600');
+
+  const b = new Cache({ file, ttl: 60_000, now: () => now });
+  assert.deepEqual(b.get('https://example.atlassian.net', 'jira:PROJ-1'), { status: 'Done', done: true });
+  assert.equal(b.get('https://other.atlassian.net', 'jira:PROJ-1'), undefined, 'keyed by site');
+  now += 60_001;
+  assert.equal(b.get('https://example.atlassian.net', 'jira:PROJ-1'), undefined, 'expired');
+});
+
+test('ttl 0 turns it off; a corrupt file is treated as empty', (t) => {
+  const file = tmpFile(t);
+  const off = new Cache({ file, ttl: 0 });
+  off.set('x', 'y', { done: true });
+  off.save();
+  assert.equal(fs.existsSync(file), false);
+
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{not json');
+  const c = new Cache({ file, ttl: 1000 });
+  assert.equal(c.get('x', 'y'), undefined);
+  assert.match(c.problem, /cache file ignored/);
+});
+
+test('the default location is never inside the project tree', () => {
+  const file = defaultCacheFile(path.join(__dirname, '..'));
+  assert.match(file, /node_modules[\\/]\.cache[\\/]stale-skips/);
+});
+
+test('a rerun is answered from the cache; errors are not cached', async (t) => {
+  const server = await startMock((req) => {
+    if (req.path.endsWith('/PROJ-1')) return { status: 200, json: { fields: { status: { name: 'Done', statusCategory: { key: 'done' } } } } };
+    return { status: 404, json: { errorMessages: ['nope'] } };
+  });
+  t.after(() => server.close());
+  const file = tmpFile(t);
+  const providers = createProviders({ JIRA_BASE_URL: server.url, JIRA_PAT: 'pat' });
+  const refs = [{ provider: 'jira', key: 'PROJ-1' }, { provider: 'jira', key: 'PROJ-2' }];
+
+  const first = new Cache({ file, ttl: 60_000 });
+  const r1 = await lookupAll(refs, { providers, cache: first });
+  first.save();
+  assert.equal(r1.get('jira:PROJ-1').cached, false);
+  assert.equal(server.requests.length, 2);
+
+  const second = new Cache({ file, ttl: 60_000 });
+  const r2 = await lookupAll(refs, { providers, cache: second });
+  assert.equal(r2.get('jira:PROJ-1').cached, true);
+  assert.equal(r2.get('jira:PROJ-1').done, true);
+  assert.equal(r2.get('jira:PROJ-2').error.kind, 'not_found');
+  assert.equal(server.requests.length, 3, 'only the failed lookup is asked again');
+  assert.ok(!fs.readFileSync(file, 'utf8').includes('pat'), 'no credentials in the cache');
+});
