@@ -76,6 +76,34 @@ test('an injected env is masked everywhere, not only process.env', async (t) => 
   }
 });
 
+test('a secret quoted in a note is masked in the report object', async (t) => {
+  // The cache test above cannot show this: Node shortens the JSON parse
+  // error to its first ten characters, so the token never reaches the note.
+  // A cache path through a file named after the token puts it in the note
+  // whole: "cache not used: <dir> is not a folder".
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { analyze } = require('../lib/analyze');
+  const { resolveOptions } = require('../lib/options');
+  const secret = 'note-secret-pat-7712';
+  const env = { JIRA_PAT: secret, GITHUB_API_URL: 'http://127.0.0.1:9', LINEAR_API_URL: 'http://127.0.0.1:9' };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-mask-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const notAFolder = path.join(dir, secret);
+  fs.writeFileSync(notAFolder, '');
+  const { startMock } = require('./helpers/mock-server');
+  const jira = await startMock(() => ({ status: 404, json: {} }));
+  t.after(() => jira.close());
+  env.JIRA_BASE_URL = jira.url;
+  const config = resolveOptions({ cacheFile: path.join(notAFolder, 'issues.json'), cacheTtl: 60_000 }, env);
+  const report = await analyze([{ file: 'a', line: 1, title: 't', kind: 'skip', rawRefs: [{ key: 'PROJ-1' }] }], config, { env });
+  const note = report.notes.find((n) => /is not a folder/.test(n));
+  assert.ok(note, `a cache note: ${JSON.stringify(report.notes)}`);
+  assert.ok(note.includes('***'), note);
+  assert.ok(!report.notes.some((n) => n.includes(secret)), JSON.stringify(report.notes));
+});
+
 test('a 410 is not_found, like a 404', () => {
   const { httpError } = require('../lib/http');
   assert.equal(httpError('x', { status: 410 }).kind, 'not_found');
