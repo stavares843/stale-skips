@@ -1,13 +1,12 @@
 #!/usr/bin/env node
-'use strict';
+import { resolveOptions, FAIL_ON } from '../lib/options';
+import { findFiles, scanFiles } from '../lib/scan';
+import { analyze } from '../lib/analyze';
+import { mask } from '../lib/mask';
+import outputs = require('../lib/outputs');
+import type { Config, Env, Options } from '../lib/types';
 
-const { resolveOptions, FAIL_ON } = require('../lib/options');
-const { findFiles, scanFiles } = require('../lib/scan');
-const { analyze } = require('../lib/analyze');
-const { mask } = require('../lib/mask');
-const outputs = require('../lib/outputs');
-
-const HELP = `Usage: stale-skips [paths or globs...] [options]
+export const HELP = `Usage: stale-skips [paths or globs...] [options]
 
 Find skipped, fixme and fail-marked tests by reading the test files, look up
 the issue each one names, and report which skips are stale. Works on
@@ -53,7 +52,7 @@ Credentials are read from the environment only:
 
 Exit codes: 0 fine, 1 a --fail-on condition was met, 2 a usage error.`;
 
-const LIST_FLAGS = {
+const LIST_FLAGS: Record<string, 'projects' | 'ignorePrefixes' | 'linearTeams' | 'jiraProjects' | 'doneStatuses' | 'notFixedResolutions'> = {
   '--projects': 'projects',
   '--ignore-prefixes': 'ignorePrefixes',
   '--linear-teams': 'linearTeams',
@@ -61,35 +60,44 @@ const LIST_FLAGS = {
   '--done-statuses': 'doneStatuses',
   '--not-fixed-resolutions': 'notFixedResolutions',
 };
-const NUMBER_FLAGS = {
+const NUMBER_FLAGS: Record<string, 'timeout' | 'totalTimeout' | 'cacheTtl' | 'maxLines' | 'jiraApiVersion'> = {
   '--timeout': 'timeout',
   '--total-timeout': 'totalTimeout',
   '--cache-ttl': 'cacheTtl',
   '--max-lines': 'maxLines',
   '--jira-api-version': 'jiraApiVersion',
 };
-const STRING_FLAGS = { '--github-repo': 'githubRepo', '--output-dir': 'outputDir', '--cache-file': 'cacheFile' };
+const STRING_FLAGS: Record<string, 'githubRepo' | 'outputDir' | 'cacheFile'> = { '--github-repo': 'githubRepo', '--output-dir': 'outputDir', '--cache-file': 'cacheFile' };
 
 class UsageError extends Error {}
 
-function splitList(v) {
+function splitList(v: string): string[] {
   return v.split(',').map((s) => s.trim()).filter(Boolean);
 }
 
-function parseArgs(argv) {
+export interface Args {
+  paths: string[];
+  options: Options;
+  json: string | true | undefined;
+  markdown: string | true | undefined;
+  help: boolean;
+  version: boolean;
+}
+
+export function parseArgs(argv: string[]): Args {
   // The CLI writes files only when asked to.
-  const options = { outputDir: false };
-  const out = { paths: [], options, json: undefined, markdown: undefined, help: false, version: false };
-  const allow = [];
+  const options: Options & Record<string, unknown> = { outputDir: false };
+  const out: Args = { paths: [], options, json: undefined, markdown: undefined, help: false, version: false };
+  const allow: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     let arg = argv[i];
-    let value;
+    let value: string | undefined;
     const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
     if (eq !== -1) {
       value = arg.slice(eq + 1);
       arg = arg.slice(0, eq);
     }
-    const next = () => {
+    const next = (): string => {
       if (value !== undefined) return value;
       if (i + 1 >= argv.length) throw new UsageError(`${arg} needs a value`);
       i++;
@@ -99,7 +107,7 @@ function parseArgs(argv) {
     else if (arg === '-v' || arg === '--version') out.version = true;
     else if (arg === '--json') out.json = value === undefined || value === '' ? true : value;
     else if (arg === '--markdown') out.markdown = value === undefined || value === '' ? true : value;
-    else if (arg === '--fail-on') options.failOn = [...(options.failOn || []), ...splitList(next())];
+    else if (arg === '--fail-on') options.failOn = [...((options.failOn as string[]) || []), ...splitList(next())] as Options['failOn'];
     else if (arg === '--allow-untracked') allow.push(next());
     else if (arg === '--fail-on-lookup-error') options.failOnLookupError = true;
     else if (arg === '--fail-on-budget') options.failOnBudget = true;
@@ -111,7 +119,7 @@ function parseArgs(argv) {
     else if (NUMBER_FLAGS[arg]) {
       const v = next();
       if (!/^\d+$/.test(v)) throw new UsageError(`${arg} needs a whole number, got ${JSON.stringify(v)}`);
-      options[NUMBER_FLAGS[arg]] = Number(v);
+      (options as Record<string, unknown>)[NUMBER_FLAGS[arg]] = Number(v);
     } else if (STRING_FLAGS[arg]) options[STRING_FLAGS[arg]] = next();
     else if (arg.startsWith('-') && arg !== '-') throw new UsageError(`unknown option ${arg}`);
     else out.paths.push(arg);
@@ -125,18 +133,24 @@ function parseArgs(argv) {
   return out;
 }
 
-/**
- * Run the CLI. Returns the exit code. env, cwd and the streams can be
- * replaced, which is how the tests run it.
- */
-async function main(argv, { env = process.env, cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr } = {}) {
-  const print = (s) => stdout.write(`${mask(s, env)}\n`);
-  const fail = (message, usage) => {
+interface Stream {
+  write(chunk: string): unknown;
+}
+
+/** Run the CLI and return the exit code; tests replace env, cwd and the streams. */
+export async function main(
+  argv: string[],
+  { env = process.env, cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr }: { env?: Env; cwd?: string; stdout?: Stream; stderr?: Stream } = {},
+): Promise<number> {
+  const print = (s: string): void => {
+    stdout.write(`${mask(s, env)}\n`);
+  };
+  const fail = (message: string, usage: boolean): number => {
     stderr.write(`stale-skips: ${mask(message, env)}\n${usage ? 'Run stale-skips --help for usage.\n' : ''}`);
     return 2;
   };
-  let args;
-  let config;
+  let args: Args;
+  let config: Config;
   try {
     args = parseArgs(argv);
     if (args.help) {
@@ -144,34 +158,40 @@ async function main(argv, { env = process.env, cwd = process.cwd(), stdout = pro
       return 0;
     }
     if (args.version) {
-      print(require('../package.json').version);
+      print(require('../../package.json').version);
       return 0;
     }
     config = resolveOptions({ ...args.options, cwd }, env);
-  } catch (err) {
+  } catch (err: any) {
     return fail(err.message, err instanceof UsageError);
   }
 
-  let files;
+  let files: string[];
   try {
     files = findFiles(args.paths, cwd);
-  } catch (err) {
+  } catch (err: any) {
     return fail(err.message, false);
   }
   const entries = scanFiles(files, config, cwd);
   const report = await analyze(entries, config, { env, mode: 'scan' });
   report.files = files.length;
-  outputs.emit(report, config, { args, env, cwd, print, warn: (m) => stderr.write(`stale-skips: ${mask(m, env)}\n`) });
+  outputs.emit(report, config, {
+    args,
+    env,
+    cwd,
+    print,
+    warn: (m) => {
+      stderr.write(`stale-skips: ${mask(m, env)}\n`);
+    },
+  });
   return report.failures.length ? 1 : 0;
 }
 
 if (require.main === module) {
   main(process.argv.slice(2)).then((code) => {
     process.exitCode = code;
-  }, (err) => {
+  }, (err: any) => {
     process.stderr.write(`stale-skips: ${mask(err && err.stack ? err.stack : String(err))}\n`);
     process.exitCode = 2;
   });
 }
-
-module.exports = { main, parseArgs, HELP };

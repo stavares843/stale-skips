@@ -1,22 +1,14 @@
-'use strict';
+import crypto = require('node:crypto');
+import { LookupError, httpError } from '../http';
+import type { Judged, JudgeOptions, Provider, RawIssue } from '../provider';
+import type { Env } from '../types';
 
-const crypto = require('node:crypto');
-const { LookupError, httpError } = require('../http');
-
-const DEFAULT_URL = 'https://api.linear.app/graphql';
+export const DEFAULT_URL = 'https://api.linear.app/graphql';
 
 const QUERY = 'query StaleSkipsIssue($id: String!) { issue(id: $id) { identifier title url state { name type } } }';
 
-/**
- * Linear, through its GraphQL API. LINEAR_API_KEY is a personal API key (sent
- * as is) or an OAuth token (sent as "Bearer ..." when it starts with that).
- * LINEAR_API_URL overrides the endpoint.
- *
- * An issue is resolved when its workflow state type is 'completed' or
- * 'canceled'. Completed is a fix; canceled is closed without one, and the
- * skip needs a decision. lookup() returns the raw facts, judge() decides.
- */
-function judge(raw, { doneStatuses } = {}) {
+// Completed is a fix; canceled is closed without one and needs a decision.
+export function judge(raw: RawIssue, { doneStatuses }: JudgeOptions = {}): Judged {
   const status = String(raw.status);
   const resolved = doneStatuses ? doneStatuses.has(status.toLowerCase()) : raw.type === 'completed' || raw.type === 'canceled';
   if (!resolved) return { done: false, notFixed: false, resolution: undefined };
@@ -25,8 +17,9 @@ function judge(raw, { doneStatuses } = {}) {
   return { done: true, notFixed: false, resolution };
 }
 
-function create(env) {
-  const provider = { name: 'linear', label: 'Linear', configured: false };
+/** Linear over GraphQL. LINEAR_API_KEY is sent as is; LINEAR_API_URL overrides the endpoint. */
+export function create(env: Env, _options?: unknown): Provider {
+  const provider: Provider = { name: 'linear', label: 'Linear', configured: false };
   if (!env.LINEAR_API_KEY) {
     provider.missing = 'set LINEAR_API_KEY';
     return provider;
@@ -34,8 +27,7 @@ function create(env) {
   const endpoint = env.LINEAR_API_URL || DEFAULT_URL;
   const key = env.LINEAR_API_KEY;
   provider.configured = true;
-  // Two workspaces share the endpoint and their keys (ENG-1) can clash, so
-  // the cache identity includes a hash of the API key, never the key itself.
+  // Workspaces share the endpoint and their keys can clash: identity holds a hash of the key, never the key.
   provider.identity = `${endpoint}#${crypto.createHash('sha256').update(key).digest('hex').slice(0, 16)}`;
   provider.judge = judge;
   provider.lookup = async (ref, { request }) => {
@@ -46,13 +38,10 @@ function create(env) {
       json: { query: QUERY, variables: { id: ref.key } },
       label,
     });
-    const errors = (res.data && Array.isArray(res.data.errors) && res.data.errors) || [];
+    const errors: any[] = (res.data && Array.isArray(res.data.errors) && res.data.errors) || [];
     const messages = errors.map((e) => e && e.message).filter(Boolean).join('; ');
     const issue = res.data && res.data.data && res.data.data.issue;
-    // Linear's rate limit answer: HTTP 429 with errors[].extensions.code
-    // RATELIMITED (checked against https://linear.app/developers/rate-limiting
-    // in December 2026; older answers used HTTP 400 with the same code, so
-    // the code is what counts). Reported as 429 so it stops further calls.
+    // RATELIMITED is the signal, under HTTP 429 or the older 400; it stops further calls.
     if (res.status === 429 || errors.some((e) => e && e.extensions && e.extensions.code === 'RATELIMITED')) {
       throw new LookupError('http', `${label}: rate limited (HTTP ${res.status})${messages ? `: ${messages}` : ''}`, { status: 429, env });
     }
@@ -76,5 +65,3 @@ function create(env) {
   };
   return provider;
 }
-
-module.exports = { create, judge, DEFAULT_URL };

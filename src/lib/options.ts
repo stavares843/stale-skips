@@ -1,12 +1,11 @@
-'use strict';
+import { keyContext } from './keys';
+import { normaliseDoneStatuses, normaliseNotFixed } from './lookup';
+import { globToRegExp } from './glob';
+import { defaultCacheFile } from './cache';
+import type { Config, Env, FailOn, Options } from './types';
 
-const { keyContext } = require('./keys');
-const { normaliseDoneStatuses, normaliseNotFixed } = require('./lookup');
-const { globToRegExp } = require('./glob');
-const { defaultCacheFile } = require('./cache');
-
-const DEFAULTS = {
-  failOn: [],
+export const DEFAULTS = {
+  failOn: [] as FailOn[],
   allowUntracked: undefined,
   failOnLookupError: false,
   failOnBudget: false,
@@ -30,34 +29,32 @@ const DEFAULTS = {
   maxLines: 50,
 };
 
-const FAIL_ON = ['stale', 'resolved_not_fixed', 'untracked', 'unknown'];
+export const FAIL_ON: FailOn[] = ['stale', 'resolved_not_fixed', 'untracked', 'unknown'];
 
-// Playwright copies reporter options into other reporters' output (the JSON
-// report and blob reports keep the whole config), so anything secret passed
-// as an option would end up in CI artifacts. Credentials come from the
-// environment only; an option with a name like these is refused.
+// Playwright copies reporter options into other reporters' output and CI artifacts,
+// so credentials come from the environment only and secret-looking names are refused.
 const SECRET_OPTION = /token|secret|password|apikey|api_key|credential|^pat$|^jiraPat$|^email$|^jiraEmail$/i;
 
-function secretOptionsPassed(options = {}) {
+export function secretOptionsPassed(options: object = {}): string[] {
   return Object.keys(options).filter((k) => SECRET_OPTION.test(k));
 }
 
-function prefixSet(list, name) {
+function prefixSet(list: unknown, name: string): Set<string> | undefined {
   if (list === undefined || list === null) return undefined;
   if (!Array.isArray(list) || !list.every((p) => typeof p === 'string' && /^[A-Za-z][A-Za-z0-9_]*$/.test(p.trim()))) {
     throw new Error(`${name} must be an array of key prefixes, such as ['PROJ']`);
   }
-  return new Set(list.map((p) => p.trim().toUpperCase()));
+  return new Set((list as string[]).map((p) => p.trim().toUpperCase()));
 }
 
-function positive(value, name) {
+function positive(value: unknown, name: string): number {
   if (!(typeof value === 'number' && Number.isFinite(value) && value > 0)) {
     throw new Error(`${name} must be a positive number of milliseconds, got ${JSON.stringify(value)}`);
   }
   return value;
 }
 
-function githubHostFrom(env) {
+function githubHostFrom(env: Env): string | undefined {
   if (!env.GITHUB_SERVER_URL) return undefined;
   try {
     const host = new URL(env.GITHUB_SERVER_URL).hostname.toLowerCase();
@@ -67,19 +64,19 @@ function githubHostFrom(env) {
   }
 }
 
-/**
- * Check options and fill in defaults. Throws on the first problem, so that a
- * typo in playwright.config stops the run at startup instead of being found
- * at the end. Unknown option names are errors too.
- */
-function resolveOptions(options = {}, env = process.env, { onUnknown } = {}) {
+/** Check options and fill in defaults. Throws at once, so a config typo stops the run at startup. */
+export function resolveOptions(
+  options: Options & { cwd?: string; githubHost?: string } = {},
+  env: Env = process.env,
+  { onUnknown }: { onUnknown?: (message: string) => void } = {},
+): Config {
   if (options === null || typeof options !== 'object') throw new Error('options must be an object');
   const secrets = secretOptionsPassed(options);
   if (secrets.length) {
     throw new Error(`${secrets.join(', ')} must not be passed as an option: Playwright copies reporter options into other reporters' output. `
       + 'Set JIRA_EMAIL, JIRA_API_TOKEN, JIRA_PAT, LINEAR_API_KEY or GITHUB_TOKEN in the environment instead.');
   }
-  const known = (k) => k in DEFAULTS || k === 'cwd' || k === 'githubHost';
+  const known = (k: string): boolean => k in DEFAULTS || k === 'cwd' || k === 'githubHost';
   const unknown = Object.keys(options).filter((k) => !known(k));
   if (unknown.length) {
     const message = `unknown option${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}`;
@@ -87,7 +84,8 @@ function resolveOptions(options = {}, env = process.env, { onUnknown } = {}) {
     else throw new Error(message);
   }
 
-  const c = { ...DEFAULTS };
+  // Built up loosely, then checked field by field below.
+  const c: Record<string, any> = { ...DEFAULTS };
   for (const [k, v] of Object.entries(options)) if (v !== undefined && known(k)) c[k] = v;
 
   let failOn = c.failOn;
@@ -101,7 +99,7 @@ function resolveOptions(options = {}, env = process.env, { onUnknown } = {}) {
   if (allow === undefined || allow === null) c.allowUntracked = { count: 0, globs: [] };
   else if (typeof allow === 'number' && Number.isInteger(allow) && allow >= 0) c.allowUntracked = { count: allow, globs: [] };
   else if (typeof allow === 'string' || (Array.isArray(allow) && allow.every((g) => typeof g === 'string' && g))) {
-    const globs = [].concat(allow);
+    const globs: string[] = ([] as string[]).concat(allow);
     c.allowUntracked = { count: 0, globs: globs.map(globToRegExp), patterns: globs };
   } else {
     throw new Error('allowUntracked must be a number of untracked skips to allow, or a list of globs');
@@ -133,7 +131,5 @@ function resolveOptions(options = {}, env = process.env, { onUnknown } = {}) {
   c.notFixedSet = normaliseNotFixed(c.notFixedResolutions);
   c.cwd = options.cwd || process.cwd();
   if (c.cacheFile === undefined) c.cacheFile = defaultCacheFile(c.cwd);
-  return c;
+  return c as Config;
 }
-
-module.exports = { resolveOptions, secretOptionsPassed, DEFAULTS, FAIL_ON };

@@ -1,23 +1,22 @@
-'use strict';
+import { createProviders, lookupAll, routeRef } from './lookup';
+import { Cache } from './cache';
+import { classify } from './classify';
+import { refId } from './keys';
+import { mask } from './mask';
+import type { Config, Entry, Env, IssueRef, Mode, Report } from './types';
 
-const { createProviders, lookupAll, routeRef } = require('./lookup');
-const { Cache } = require('./cache');
-const { classify } = require('./classify');
-const { refId } = require('./keys');
-const { mask } = require('./mask');
-
-/**
- * The shared pipeline of the reporter and the CLI: route every reference to
- * a provider, look each issue up once, bucket the tests and decide whether
- * to fail. entries come from collectFromSuite() or scanFiles().
- */
-async function analyze(entries, config, { env = process.env, mode = 'run', shard } = {}) {
+/** The pipeline shared by the reporter and the CLI: route, look up once, bucket, decide. */
+export async function analyze(
+  entries: Entry[],
+  config: Config,
+  { env = process.env, mode = 'run', shard }: { env?: Env; mode?: Mode; shard?: { current: number; total: number } | null } = {},
+): Promise<Report> {
   const providers = createProviders(env, config);
   const routing = { providers, linearTeams: config.linearTeams, jiraProjects: config.jiraProjects };
 
-  const refs = [];
+  const refs: IssueRef[] = [];
   const tests = entries.map((e) => {
-    const ids = [];
+    const ids: string[] = [];
     for (const raw of e.rawRefs || []) {
       const ref = routeRef(raw, routing);
       const id = refId(ref);
@@ -26,11 +25,11 @@ async function analyze(entries, config, { env = process.env, mode = 'run', shard
         refs.push(ref);
       }
     }
-    const { rawRefs, commentRefs, scope, ...rest } = e;
+    const { rawRefs: _rawRefs, commentRefs: _commentRefs, scope: _scope, ...rest } = e;
     return { ...rest, refs: ids };
   });
 
-  const notes = [];
+  const notes: string[] = [];
   const cache = new Cache({ file: config.cacheFile, ttl: config.cacheTtl });
   const issues = refs.length
     ? await lookupAll(refs, { providers, cache, timeout: config.timeout, totalTimeout: config.totalTimeout, doneStatuses: config.doneStatusSets, notFixedResolutions: config.notFixedSet, env })
@@ -39,15 +38,14 @@ async function analyze(entries, config, { env = process.env, mode = 'run', shard
   const saveProblem = cache.save();
   if (saveProblem) notes.push(saveProblem);
 
-  const missing = new Set();
+  const missing = new Set<string>();
   for (const issue of issues.values()) {
     if (issue.error && issue.error.kind === 'not_configured') missing.add(issue.error.message);
   }
   notes.push(...missing);
 
   const { tests: bucketed, counts, failures } = classify(tests, issues, config);
-  // Issues the time budget left unchecked: listed on their own, because a
-  // stale skip can hide behind any of them.
+  // Listed on their own: a stale skip can hide behind any issue the budget left unchecked.
   const starved = [...issues.values()].filter((i) => i.error && i.error.kind === 'budget').map((i) => i.label);
   const budget = starved.length ? { totalTimeout: config.totalTimeout, starved } : undefined;
   if (budget && config.failOnBudget) {
@@ -63,11 +61,8 @@ async function analyze(entries, config, { env = process.env, mode = 'run', shard
     budget,
     failures,
     notes: notes.map((n) => mask(n, env)),
-    // Masked here as well as when printed: the report object itself is
-    // handed to callers of analyze() and written by other tools.
+    // Masked here too: callers of analyze() get the report object itself.
     issues: [...issues.values()].map((i) => (i.error ? { ...i, error: { ...i.error, message: mask(i.error.message, env) } } : i)),
     tests: bucketed,
   };
 }
-
-module.exports = { analyze };

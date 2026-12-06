@@ -1,18 +1,13 @@
-'use strict';
+import type { Env } from './types';
 
 // The variables that hold credentials. Their values never appear in output.
-const SECRET_VARS = ['JIRA_API_TOKEN', 'JIRA_PAT', 'LINEAR_API_KEY', 'GITHUB_TOKEN'];
+export const SECRET_VARS = ['JIRA_API_TOKEN', 'JIRA_PAT', 'LINEAR_API_KEY', 'GITHUB_TOKEN'];
 
-// Token shapes worth hiding even when they did not come from those variables:
-// GitHub classic and fine-grained tokens, Linear keys, Atlassian API tokens.
+// Token shapes worth hiding even when they did not come from those variables.
 const TOKEN_SHAPES = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|lin_(?:api|oauth)_[A-Za-z0-9]{16,}|ATATT[A-Za-z0-9_=-]{16,})\b/g;
 
-/**
- * Remove anything that looks like a credential from text before it is printed
- * or written: credential variable values (also in the Basic auth form), user
- * info in URLs, Authorization header values and well-known token shapes.
- */
-function mask(text, env = process.env) {
+/** Remove anything that looks like a credential from text before it is printed or written. */
+export function mask(text: unknown, env: Env = process.env): string {
   let out = String(text);
   out = out.replace(/(\/\/)[^/\s@]+@/g, '$1***@');
   out = out.replace(/\b(Bearer|Basic|token)(\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1$2***');
@@ -27,5 +22,3 @@ function mask(text, env = process.env) {
   }
   return out.replace(TOKEN_SHAPES, '***');
 }
-
-module.exports = { mask, SECRET_VARS };

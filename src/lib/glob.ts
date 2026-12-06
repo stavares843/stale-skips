@@ -1,11 +1,5 @@
-'use strict';
-
-/**
- * Turn a glob into a RegExp over forward-slash paths.
- *   **  any number of path segments     *  anything but a slash
- *   ?   one character but a slash      {a,b}  either
- */
-function globToRegExp(glob) {
+/** A glob as a RegExp over forward-slash paths: **, *, ? and {a,b}. */
+export function globToRegExp(glob: string): RegExp {
   let re = '';
   const g = String(glob).replace(/\\/g, '/');
   for (let i = 0; i < g.length; i++) {
@@ -32,8 +26,6 @@ function globToRegExp(glob) {
   return new RegExp(`^${re}$`);
 }
 
-function hasGlobChars(s) {
+export function hasGlobChars(s: string): boolean {
   return /[*?{]/.test(s);
 }
-
-module.exports = { globToRegExp, hasGlobChars };

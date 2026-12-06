@@ -1,24 +1,13 @@
-'use strict';
+import { LookupError, httpError } from '../http';
+import type { Judged, JudgeOptions, Provider, ProviderOptions, RawIssue } from '../provider';
+import type { Env } from '../types';
 
-const { LookupError, httpError } = require('../http');
+export const DEFAULT_API = 'https://api.github.com';
 
-const DEFAULT_API = 'https://api.github.com';
-
-/**
- * GitHub Issues, through the REST API. GITHUB_TOKEN is optional: without it
- * public repositories still work, at a much lower rate limit. GITHUB_API_URL
- * (set by GitHub Actions, also on GitHub Enterprise Server) overrides the API.
- *
- * An issue is resolved when it is closed. Closed as completed is a fix;
- * closed as not_planned or duplicate is not, and the skip needs a decision.
- * The issues API also answers for pull requests: a merged pull request is
- * done (resolution 'merged'), one closed without merging is not fixed
- * (resolution 'closed-unmerged'). lookup() returns the raw facts, judge()
- * decides.
- */
+// Closed as completed or merged is a fix; not_planned, duplicate or closed unmerged is not.
 const NOT_FIXED_REASONS = new Set(['not_planned', 'duplicate']);
 
-function judge(raw, { doneStatuses } = {}) {
+export function judge(raw: RawIssue, { doneStatuses }: JudgeOptions = {}): Judged {
   const status = String(raw.status);
   const resolved = doneStatuses ? doneStatuses.has(status.toLowerCase()) : status === 'closed';
   if (!resolved) return { done: false, notFixed: false, resolution: undefined };
@@ -32,20 +21,19 @@ function judge(raw, { doneStatuses } = {}) {
   return { done: true, notFixed: false, resolution };
 }
 
-function create(env, options = {}) {
+/** GitHub Issues over REST. GITHUB_TOKEN is optional; GITHUB_API_URL serves Enterprise. */
+export function create(env: Env, options: ProviderOptions = {}): Provider {
   const api = String(env.GITHUB_API_URL || DEFAULT_API).replace(/\/+$/, '');
-  // The web host the API answers for: github.com, or the GitHub Enterprise
-  // host from githubHost or GITHUB_SERVER_URL. A reference on another host
-  // cannot be looked up through this API and is reported as such.
+  // A reference on another web host cannot be looked up through this API.
   const keys = options.keys || {};
   const webHost = String(options.githubHost || keys.githubHost || 'github.com').toLowerCase();
-  const headers = {
+  const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': 'stale-skips',
   };
   if (env.GITHUB_TOKEN) headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
-  const provider = { name: 'github', label: 'GitHub', configured: true, identity: api, webHost };
+  const provider: Provider = { name: 'github', label: 'GitHub', configured: true, identity: api, webHost };
   provider.urlFor = (ref) => (ref.repo ? `https://${ref.host || webHost}/${ref.repo}/issues/${ref.number}` : undefined);
   provider.judge = judge;
   provider.lookup = async (ref, { request }) => {
@@ -58,10 +46,7 @@ function create(env, options = {}) {
     }
     const res = await request(`${api}/repos/${ref.repo}/issues/${ref.number}`, { headers, label });
     if (res.status !== 200) {
-      // GitHub answers a rate limit with 429, or with 403 and either an
-      // exhausted x-ratelimit-remaining, a retry-after header or a
-      // "secondary rate limit" message. All of them mean the API as a whole
-      // is refusing, so they are reported as 429 and stop further calls.
+      // 429, or 403 with an exhausted quota, retry-after or a secondary limit: the whole API refuses.
       const remaining = res.headers && res.headers.get('x-ratelimit-remaining');
       const retryAfter = res.headers && res.headers.get('retry-after');
       const message = res.data && typeof res.data.message === 'string' ? res.data.message : '';
@@ -77,10 +62,8 @@ function create(env, options = {}) {
       stateReason: issue.state_reason ? String(issue.state_reason) : undefined,
       ...(pr ? { pullRequest: true, merged: Boolean(pr.merged_at) } : {}),
       title: issue.title ? String(issue.title) : undefined,
-      url: issue.html_url ? String(issue.html_url) : provider.urlFor(ref),
+      url: issue.html_url ? String(issue.html_url) : provider.urlFor!(ref),
     };
   };
   return provider;
 }
-
-module.exports = { create, judge, DEFAULT_API };

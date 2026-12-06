@@ -1,32 +1,89 @@
-'use strict';
+import fs = require('node:fs');
+import path = require('node:path');
+import { extractRefs, addRef } from './keys';
+import { globToRegExp, hasGlobChars } from './glob';
+import type { Config, Entry, MarkerKind, RawRef } from './types';
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { extractRefs, addRef } = require('./keys');
+// Not a parser: a small tokenizer that knows strings, templates, comments and
+// regexes well enough to find calls in any test framework's files without running them.
 
-/*
- * A static scanner for skipped tests. It reads JavaScript and TypeScript
- * test files without running them, so it covers Playwright, Jest, Vitest,
- * Mocha and Cypress alike.
- *
- * It is not a parser. A small tokenizer understands strings, template
- * literals, comments and regular expressions well enough to find calls and
- * their arguments; everything else is matched on tokens.
- */
+export interface Token {
+  type: 'id' | 'num' | 'str' | 'tpl' | 'regex' | 'punc' | 'jsx';
+  value: string;
+  start: number;
+  end: number;
+  dynamic?: boolean;
+}
 
-// ---------------------------------------------------------------- tokenizer
+interface Comment {
+  value: string;
+  start: number;
+  end: number;
+}
+
+interface Span {
+  from: number;
+  to: number;
+}
+
+interface CalleeInfo {
+  marker?: MarkerKind;
+  form?: string;
+  framework?: string;
+  hook?: boolean;
+  context?: 'describe' | 'test';
+  chained?: boolean;
+  skipIf?: boolean;
+  runIf?: boolean;
+  xPrefixed?: boolean;
+  playwrightStyle?: boolean;
+}
+
+interface Call {
+  open: number;
+  close: number;
+  start: number;
+  name: string;
+  info: CalleeInfo;
+  args: Span[];
+  chainedArgs?: Span[];
+  chainedOpen?: number;
+  chainedClose?: number;
+}
+
+interface CallContext {
+  title: string;
+  details: Span | undefined;
+  kind: CalleeInfo['context'];
+  line: number;
+}
+
+/** A scanned skip: an Entry plus what list mode needs to place it. */
+interface RefText {
+  text: string;
+  hint?: 'jira' | 'linear';
+  comment?: boolean;
+}
+
+interface Enclosing {
+  call: Call;
+  fnDepth: number;
+  insideIf: boolean;
+}
+
+export type ScanEntry = Entry & { line: number; column: number; commentRefs: RawRef[]; loadTime: boolean };
 
 const KEYWORDS_BEFORE_EXPRESSION = new Set([
   'return', 'typeof', 'case', 'do', 'else', 'in', 'of', 'new', 'delete', 'void', 'throw', 'instanceof', 'yield', 'await',
 ]);
 
-function lineStarts(src) {
+function lineStarts(src: string): number[] {
   const starts = [0];
   for (let i = 0; i < src.length; i++) if (src[i] === '\n') starts.push(i + 1);
   return starts;
 }
 
-function lineAt(starts, pos) {
+function lineAt(starts: number[], pos: number): number {
   let lo = 0;
   let hi = starts.length - 1;
   while (lo < hi) {
@@ -37,30 +94,21 @@ function lineAt(starts, pos) {
   return lo + 1;
 }
 
-const ESCAPES = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' };
+const ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' };
 
 /**
- * Split source into tokens: { type, value, start, end } with type one of
- * id, num, str, tpl, regex, punc, jsx. Comments go to a separate list.
- * A template literal's value is its raw text; `dynamic` is set when it has
- * a ${} part.
- *
- * With jsx (the default; off for .ts, .mts and .cts files, where "<T>x" is a
- * type assertion), a "<" where an expression starts begins a JSX element,
- * which becomes one jsx token. Its text is not code: an apostrophe, a lone
- * backtick or the "/" of "</div>" in it starts nothing. A "<" that does not
- * read as a well-formed tag, or an element that never closes, is an
- * ordinary punctuation mark.
+ * Split source into tokens, comments apart. jsx is off for TypeScript, where "<T>x" is an
+ * assertion; a JSX element is one token, so an apostrophe in its text starts nothing.
  */
-function tokenize(src, { jsx = true } = {}) {
-  const tokens = [];
-  const comments = [];
+export function tokenize(src: string, { jsx = true }: { jsx?: boolean } = {}): { tokens: Token[]; comments: Comment[] } {
+  const tokens: Token[] = [];
+  const comments: Comment[] = [];
   let i = 0;
   const n = src.length;
 
-  const prevSignificant = () => tokens[tokens.length - 1];
+  const prevSignificant = (): Token | undefined => tokens[tokens.length - 1];
 
-  function regexAllowed() {
+  function regexAllowed(): boolean {
     const p = prevSignificant();
     if (!p) return true;
     if (p.type === 'punc') return p.value !== ')' && p.value !== ']';
@@ -68,9 +116,8 @@ function tokenize(src, { jsx = true } = {}) {
     return false;
   }
 
-  // Skip a ${ ... } part of a template, starting after "${". Returns the
-  // position after the closing brace.
-  function skipTemplateExpression(pos) {
+  // Skip a ${ ... } part from after "${"; returns the position after its "}".
+  function skipTemplateExpression(pos: number): number {
     let depth = 1;
     while (pos < n) {
       const c = src[pos];
@@ -97,7 +144,7 @@ function tokenize(src, { jsx = true } = {}) {
     return n;
   }
 
-  function readString(start) {
+  function readString(start: number): { ok: true; value: string; end: number } | { ok: false; end: number } {
     const quote = src[start];
     let pos = start + 1;
     let value = '';
@@ -111,8 +158,7 @@ function tokenize(src, { jsx = true } = {}) {
         continue;
       }
       if (c === quote) return { value, end: pos + 1, ok: true };
-      // A quote cannot span lines: this was not a string (an apostrophe
-      // in JSX text, say). Report it as a lone punctuation mark.
+      // A quote cannot span lines: this was an apostrophe, a lone punctuation mark.
       if (c === '\n') return { ok: false, end: start + 1 };
       value += c;
       pos++;
@@ -120,7 +166,7 @@ function tokenize(src, { jsx = true } = {}) {
     return { ok: false, end: start + 1 };
   }
 
-  function readTemplate(start) {
+  function readTemplate(start: number): { value: string; end: number; dynamic: boolean } {
     let pos = start + 1;
     let dynamic = false;
     while (pos < n) {
@@ -140,9 +186,8 @@ function tokenize(src, { jsx = true } = {}) {
     return { value: src.slice(start + 1), end: n, dynamic };
   }
 
-  // A JSX tag starting at pos: { end, kind: 'open' | 'close' | 'self' }, or
-  // undefined when it is not one.
-  function readTag(pos) {
+  // A JSX tag starting at pos, or undefined when it is not one.
+  function readTag(pos: number): { end: number; kind: 'open' | 'close' | 'self' } | undefined {
     let p = pos + 1;
     const ws = () => {
       while (p < n && /\s/.test(src[p])) p++;
@@ -185,7 +230,7 @@ function tokenize(src, { jsx = true } = {}) {
   }
 
   // A whole JSX element starting at start: the position after it, or -1.
-  function readJsx(start) {
+  function readJsx(start: number): number {
     let pos = start;
     let depth = 0;
     while (pos < n) {
@@ -303,11 +348,11 @@ function tokenize(src, { jsx = true } = {}) {
 }
 
 /** For every bracket token, the index of its partner; for every token, its innermost enclosing opener. */
-function matchBrackets(tokens) {
-  const match = new Array(tokens.length).fill(-1);
-  const parent = new Array(tokens.length).fill(-1);
-  const stack = [];
-  const pairs = { ')': '(', ']': '[', '}': '{' };
+function matchBrackets(tokens: Token[]): { match: number[]; parent: number[] } {
+  const match: number[] = new Array(tokens.length).fill(-1);
+  const parent: number[] = new Array(tokens.length).fill(-1);
+  const stack: number[] = [];
+  const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     parent[i] = stack.length ? stack[stack.length - 1] : -1;
@@ -328,16 +373,14 @@ function matchBrackets(tokens) {
   return { match, parent };
 }
 
-// ----------------------------------------------------------- call analysis
-
 const ROOTS = new Set(['test', 'it', 'describe', 'context', 'specify', 'suite', 'xit', 'xtest', 'xdescribe', 'xcontext', 'xspecify']);
 const MODIFIERS = new Set(['describe', 'only', 'skip', 'fixme', 'fail', 'failing', 'serial', 'parallel', 'concurrent', 'sequential', 'skipIf', 'runIf', 'each', 'todo']);
 const DESCRIBE_WORDS = new Set(['describe', 'context', 'suite', 'xdescribe', 'xcontext']);
 const HOOKS = new Set(['beforeEach', 'afterEach', 'beforeAll', 'afterAll', 'before', 'after', 'step']);
 
 /** The dotted callee name ending at token index end (inclusive), and where it starts. */
-function calleeBefore(tokens, end) {
-  const parts = [];
+function calleeBefore(tokens: Token[], end: number): { parts: string[]; start: number } | undefined {
+  const parts: string[] = [];
   let i = end;
   while (i >= 0 && tokens[i].type === 'id') {
     parts.unshift(tokens[i].value);
@@ -353,9 +396,9 @@ function calleeBefore(tokens, end) {
 }
 
 /** Split the tokens between an opener and its partner at top-level commas. */
-function splitArgs(tokens, open, close, match) {
-  const args = [];
-  let cur = [];
+function splitArgs(tokens: Token[], open: number, close: number, match: number[]): Span[] {
+  const args: Span[][] = [];
+  let cur: Span[] = [];
   for (let i = open + 1; i < close; i++) {
     const t = tokens[i];
     if (t.type === 'punc' && (t.value === '(' || t.value === '[' || t.value === '{') && match[i] > i) {
@@ -374,11 +417,11 @@ function splitArgs(tokens, open, close, match) {
   return args.map((spans) => ({ from: spans[0].from, to: spans[spans.length - 1].to }));
 }
 
-function argTokens(tokens, arg) {
+function argTokens(tokens: Token[], arg: Span): Token[] {
   return tokens.slice(arg.from, arg.to + 1);
 }
 
-function stringValue(tokens, arg) {
+function stringValue(tokens: Token[], arg: Span | undefined): string | undefined {
   if (!arg || arg.from !== arg.to) {
     // 'a' + 'b' and similar: join the literal parts.
     if (!arg) return undefined;
@@ -392,29 +435,25 @@ function stringValue(tokens, arg) {
   return t.type === 'str' || t.type === 'tpl' ? t.value : undefined;
 }
 
-function isFunctionArg(tokens, arg) {
+function isFunctionArg(tokens: Token[], arg: Span): boolean {
   const ts = argTokens(tokens, arg);
   if (ts.some((t) => t.type === 'id' && t.value === 'function')) return true;
   return ts.some((t) => t.type === 'punc' && t.value === '=>');
 }
 
-function sourceText(src, tokens, arg) {
+function sourceText(src: string, tokens: Token[], arg: Span): string {
   return src.slice(tokens[arg.from].start, tokens[arg.to].end).replace(/\s+/g, ' ').trim();
 }
 
-/**
- * Annotation descriptions and tags written in an options object, such as
- * { tag: '@PROJ-1', annotation: { type: 'issue', description: 'PROJ-2' } }.
- * Returns [{ text, hint }].
- */
-function detailsRefsText(tokens, arg, match, annotationTypes) {
+/** Tags and issue annotation descriptions written in a test's options object. */
+function detailsRefsText(tokens: Token[], arg: Span | undefined, match: number[], annotationTypes: string[]): RefText[] {
   if (!arg) return [];
-  const out = [];
+  const out: RefText[] = [];
   for (let i = arg.from; i <= arg.to; i++) {
     const t = tokens[i];
     if (!(t.type === 'punc' && t.value === '{' && match[i] > i)) continue;
     const close = match[i];
-    const props = {};
+    const props: Record<string, string> = {};
     for (let j = i + 1; j < close; j++) {
       const k = tokens[j];
       if ((k.type === 'id' || k.type === 'str') && tokens[j + 1] && tokens[j + 1].value === ':') {
@@ -439,13 +478,13 @@ function detailsRefsText(tokens, arg, match, annotationTypes) {
 }
 
 /** "@PROJ-1" style tags written inside a title. */
-function titleTagText(title) {
+function titleTagText(title: string | undefined): RefText[] {
   if (!title) return [];
   return (String(title).match(/@\S+/g) || []).map((t) => ({ text: t.slice(1) }));
 }
 
 /** Classify a call by its callee. Returns undefined for calls of no interest. */
-function classifyCallee(parts) {
+function classifyCallee(parts: string[]): CalleeInfo | undefined {
   const root = parts[0];
   if (root === 'this' && parts.length === 2 && parts[1] === 'skip') return { marker: 'skip', form: 'modifier', framework: 'mocha' };
   if (!ROOTS.has(root)) return undefined;
@@ -456,7 +495,7 @@ function classifyCallee(parts) {
   }
   const isDescribe = DESCRIBE_WORDS.has(root) || rest.includes('describe');
   if (rest.includes('todo')) return { context: isDescribe ? 'describe' : 'test' };
-  let marker;
+  let marker: MarkerKind | undefined;
   if (root === 'xit' || root === 'xtest' || root === 'xspecify' || root === 'xdescribe' || root === 'xcontext') marker = 'skip';
   else if (rest.includes('skip') || rest.includes('skipIf')) marker = 'skip';
   else if (rest.includes('fixme')) marker = 'fixme';
@@ -473,7 +512,7 @@ function classifyCallee(parts) {
   };
 }
 
-function conditionOf(tokens, arg) {
+function conditionOf(tokens: Token[], arg: Span | undefined): 'none' | 'never' | 'function' | 'expression' {
   if (!arg) return 'none';
   if (arg.from === arg.to) {
     const t = tokens[arg.from];
@@ -484,24 +523,19 @@ function conditionOf(tokens, arg) {
 }
 
 /**
- * Scan one file's source. Returns entries:
- *   { file, line, column, title, kind, reason, rawRefs, commentRefs, conditional, loadTime, testLine, origin: 'scan' }
- * commentRefs are the references that came from comments, a subset of rawRefs.
- * scope is { from, to }, the lines a modifier outside any test applies to.
- * loadTime is true when Playwright would record the marker while loading the
- * file (and so would see it with --list): title forms, and modifiers called
- * directly at file or describe level with no function condition.
+ * Scan one file's source. loadTime: Playwright records the marker while loading the
+ * file, so --list sees it; scope: the lines a modifier outside any test applies to.
  */
-function scanSource(src, file, config) {
+export function scanSource(src: string, file: string, config: Pick<Config, 'keys'> & { annotationTypes?: string[] }): ScanEntry[] {
   const keys = config.keys;
   const annotationTypes = config.annotationTypes || ['issue', 'jira', 'blocked-by', 'linear', 'github'];
   const { tokens, comments } = tokenize(src, { jsx: !/\.[cm]?ts$/.test(String(file)) });
   const { match, parent } = matchBrackets(tokens);
   const starts = lineStarts(src);
-  const line = (pos) => lineAt(starts, pos);
+  const line = (pos: number): number => lineAt(starts, pos);
 
   // Every call of interest, keyed by the index of its "(".
-  const calls = new Map();
+  const calls = new Map<number, Call>();
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i];
     if (!(t.type === 'punc' && t.value === '(' && match[i] > i)) continue;
@@ -510,7 +544,7 @@ function scanSource(src, file, config) {
     const info = classifyCallee(callee.parts);
     if (!info) continue;
     const args = splitArgs(tokens, i, match[i], match);
-    const call = { open: i, close: match[i], start: callee.start, name: callee.parts.join('.'), info, args };
+    const call: Call = { open: i, close: match[i], start: callee.start, name: callee.parts.join('.'), info, args };
     if (info.chained && tokens[match[i] + 1] && tokens[match[i] + 1].value === '(' && match[match[i] + 1] > 0) {
       const o = match[i] + 1;
       call.chainedArgs = splitArgs(tokens, o, match[o], match);
@@ -521,7 +555,7 @@ function scanSource(src, file, config) {
   }
 
   // The title and options of test-like calls, used as context.
-  const contextOf = (call) => {
+  const contextOf = (call: Call): CallContext | undefined => {
     const args = call.chainedArgs || call.args;
     const title = stringValue(tokens, args[0]);
     if (title === undefined) return undefined;
@@ -529,15 +563,13 @@ function scanSource(src, file, config) {
     return { title, details, kind: call.info.context, line: line(tokens[call.start].start) };
   };
 
-  const chainedOwner = new Map();
+  const chainedOwner = new Map<number, Call>();
   for (const c of calls.values()) if (c.chainedOpen !== undefined) chainedOwner.set(c.chainedOpen, c);
 
-  // Walk up from a token through its enclosing brackets. Returns the calls
-  // of interest whose argument list contains it, innermost first, each with
-  // the number of function bodies between it and the token below it, and
-  // whether an if/else or loop wraps the token.
-  function enclosing(index) {
-    const out = [];
+  // The calls whose arguments contain a token, innermost first, with the function
+  // bodies between each and the token, and whether an if/else wraps it.
+  function enclosing(index: number): { up: Enclosing[]; topFnDepth: number; insideIf: boolean } {
+    const out: Enclosing[] = [];
     let p = parent[index];
     let fnDepth = 0;
     let insideIf = false;
@@ -575,9 +607,8 @@ function scanSource(src, file, config) {
     return { up: out, topFnDepth: fnDepth, insideIf };
   }
 
-  // The block a function argument opens, as a token index, or -1 when the
-  // argument is not a function with a block body.
-  function bodyOpen(arg) {
+  // The token index of the block a function argument opens, or -1.
+  function bodyOpen(arg: Span | undefined): number {
     if (!arg || !isFunctionArg(tokens, arg)) return -1;
     for (let i = arg.from; i <= arg.to; i++) {
       const t = tokens[i];
@@ -598,13 +629,10 @@ function scanSource(src, file, config) {
     return -1;
   }
 
-  // Comments that annotate a call: the ones in its head (from the callee to
-  // the "{" that opens its callback, or to its closing parenthesis when it
-  // has no callback), one at the end of a call that has no callback, and the
-  // comment block directly above it. Comments inside a test or describe
-  // body are about the code there, not about the skip.
-  const commentText = (startTok, endTok, body) => {
-    const texts = [];
+  // Comments in a call's head, at the end of its line, and in the block above it.
+  // Comments inside a body are about the code there, not about the skip.
+  const commentText = (startTok: Token, endTok: Token, body: number): string[] => {
+    const texts: string[] = [];
     const headEnd = body >= 0 ? tokens[body].start : endTok.end;
     const endLine = line(endTok.end - 1);
     for (const c of comments) {
@@ -624,36 +652,33 @@ function scanSource(src, file, config) {
     return [...new Set(texts)];
   };
 
-  // The lines a describe-level or file-level modifier applies to: those of
-  // the innermost enclosing describe call, or the whole file.
-  const scopeOf = (up) => {
+  // The innermost enclosing describe's lines, or the whole file.
+  const scopeOf = (up: Enclosing[]): { from: number; to: number } => {
     const d = up.find((u) => u.call.info.context === 'describe');
     if (!d) return { from: 1, to: starts.length };
     return { from: line(tokens[d.call.start].start), to: line(tokens[d.call.chainedClose || d.call.close].end) };
   };
 
-  const entries = [];
+  const entries: ScanEntry[] = [];
   for (const call of calls.values()) {
     const { info } = call;
     if (!info.marker) continue;
     const startTok = tokens[call.start];
     const { up, topFnDepth, insideIf } = enclosing(call.start);
-    const contexts = up.map((u) => contextOf(u.call)).filter(Boolean);
+    const contexts = up.map((u) => contextOf(u.call)).filter((c): c is CallContext => Boolean(c));
     const describes = contexts.filter((c) => c.kind === 'describe').reverse();
     const innerTest = contexts.find((c) => c.kind === 'test');
     const hookOrBody = up.some((u) => u.call.info.hook) || Boolean(innerTest);
 
-    let titleForm;
-    let reason;
-    let condition = 'none';
-    let ownTitle;
-    let ownDetails;
+    let titleForm: boolean;
+    let reason: string | undefined;
+    let condition: ReturnType<typeof conditionOf> = 'none';
+    let ownTitle: string | undefined;
+    let ownDetails: Span | undefined;
     if (info.chained) {
       titleForm = true;
       if (info.skipIf) condition = conditionOf(tokens, call.args[0]);
-      // A plain runIf has no marker and never gets here: it reads as a run
-      // condition, not a skip. With an explicit .skip in the chain the test
-      // is skipped whatever the condition, so it is reported.
+      // A plain runIf has no marker and never gets here; an explicit .skip in the chain always skips.
       const chained = call.chainedArgs || [];
       ownTitle = stringValue(tokens, chained[0]);
       ownDetails = chained.length >= 3 ? chained[1] : undefined;
@@ -675,10 +700,9 @@ function scanSource(src, file, config) {
     }
     if (condition === 'never') continue;
 
-    // Playwright records a modifier while loading the file when it is called
-    // at file level or directly in a describe callback, not in a test body
-    // or a hook, and its condition is not a function of fixtures.
-    let directly;
+    // Playwright records a modifier at load time only at file or describe level, outside
+    // tests and hooks, with a condition that is not a function of fixtures.
+    let directly: boolean;
     if (!up.length) directly = topFnDepth === 0;
     else directly = up[0].call.info.context === 'describe' && !up[0].call.info.marker ? up[0].fnDepth <= 1 : false;
     if (up.length && up[0].call.info.context === 'describe' && up[0].call.info.marker) directly = up[0].fnDepth <= 1;
@@ -686,13 +710,13 @@ function scanSource(src, file, config) {
     const loadTime = titleForm ? true : directly && !hookOrBody && condition !== 'function' && call.name !== 'this.skip';
 
     const titleParts = describes.map((d) => d.title);
-    let title;
+    let title: string;
     if (titleForm) title = [...titleParts, ownTitle === undefined ? '(dynamic title)' : ownTitle].join(' › ');
     else if (innerTest) title = [...titleParts, innerTest.title].join(' › ');
     else if (titleParts.length) title = `${titleParts.join(' › ')} (every test)`;
     else title = '(every test in the file)';
 
-    const refTexts = [];
+    const refTexts: RefText[] = [];
     if (reason) refTexts.push({ text: reason });
     for (const c of contexts) {
       refTexts.push(...titleTagText(c.title));
@@ -705,21 +729,20 @@ function scanSource(src, file, config) {
     const body = titleForm ? bodyOpen(ownArgs[ownArgs.length - 1]) : -1;
     for (const text of commentText(startTok, endTok, body)) refTexts.push({ text, comment: true });
 
-    const rawRefs = [];
-    const commentRefs = [];
+    const rawRefs: RawRef[] = [];
+    const commentRefs: RawRef[] = [];
     for (const { text, hint, comment } of refTexts) {
       for (const ref of extractRefs(text, keys, { comment })) {
-        const r = hint && !ref.provider ? { ...ref, hint } : ref;
+        const r: RawRef = hint && !ref.provider ? { ...ref, hint } : ref;
         if (comment) addRef(commentRefs, r);
         addRef(rawRefs, r);
       }
     }
 
-    // Jest, Mocha and Cypress have no skip reason: the title is where a key
-    // gets written. Titles are read only when nothing else names an issue,
-    // because a title can also name the ticket the test covers.
+    // Jest, Mocha and Cypress have no skip reason, so keys go in titles; read only as a
+    // last resort, because a title can also name the ticket the test covers.
     if (!rawRefs.length) {
-      const titles = [...titleParts, titleForm ? ownTitle : innerTest && innerTest.title].filter(Boolean);
+      const titles = [...titleParts, titleForm ? ownTitle : innerTest && innerTest.title].filter((t): t is string => Boolean(t));
       for (const text of titles) {
         for (const ref of extractRefs(text, keys)) addRef(rawRefs, ref);
       }
@@ -747,14 +770,12 @@ function scanSource(src, file, config) {
   return entries;
 }
 
-// ------------------------------------------------------------------- files
-
-const TEST_FILE = /(^|[/.])(spec|test|tests|cy)\.[cm]?[jt]sx?$|(^|\/)__tests__\/.*\.[cm]?[jt]sx?$/;
+export const TEST_FILE = /(^|[/.])(spec|test|tests|cy)\.[cm]?[jt]sx?$|(^|\/)__tests__\/.*\.[cm]?[jt]sx?$/;
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.next', 'out', 'playwright-report', 'test-results', 'blob-report', '.cache']);
 
-function walk(dir, visit) {
-  let list;
+function walk(dir: string, visit: (file: string) => void): void {
+  let list: fs.Dirent[];
   try {
     list = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
@@ -768,15 +789,10 @@ function walk(dir, visit) {
   }
 }
 
-/**
- * The test files named by paths and globs, relative to cwd. A directory is
- * searched for *.spec.*, *.test.*, *.cy.* and __tests__ files. A glob matches
- * any JavaScript or TypeScript file. A plain file is always scanned.
- */
-function findFiles(patterns, cwd) {
-  const { globToRegExp, hasGlobChars } = require('./glob');
-  const found = new Set();
-  const rel = (f) => path.relative(cwd, f).split(path.sep).join('/');
+/** Test files under folders (by name), any JS or TS file matching a glob, and plain files as given. */
+export function findFiles(patterns: string[], cwd: string): string[] {
+  const found = new Set<string>();
+  const rel = (f: string): string => path.relative(cwd, f).split(path.sep).join('/');
   for (const p of patterns.length ? patterns : ['.']) {
     if (hasGlobChars(p)) {
       const re = globToRegExp(p.replace(/^\.\//, ''));
@@ -787,7 +803,7 @@ function findFiles(patterns, cwd) {
       continue;
     }
     const full = path.resolve(cwd, p);
-    let stat;
+    let stat: fs.Stats;
     try {
       stat = fs.statSync(full);
     } catch {
@@ -802,13 +818,13 @@ function findFiles(patterns, cwd) {
 }
 
 /** Scan files on disk. Returns entries with file paths relative to cwd. */
-function scanFiles(files, config, cwd = process.cwd()) {
-  const out = [];
+export function scanFiles(files: string[], config: Parameters<typeof scanSource>[2], cwd: string = process.cwd()): ScanEntry[] {
+  const out: ScanEntry[] = [];
   for (const f of files) {
-    let src;
+    let src: string;
     try {
       src = fs.readFileSync(f, 'utf8');
-    } catch (err) {
+    } catch (err: any) {
       if (err.code === 'ENOENT') continue;
       throw err;
     }
@@ -817,5 +833,3 @@ function scanFiles(files, config, cwd = process.cwd()) {
   }
   return out;
 }
-
-module.exports = { scanSource, scanFiles, findFiles, tokenize, TEST_FILE };

@@ -1,27 +1,52 @@
-'use strict';
+import path = require('node:path');
+import { extractRefs, refsFromTag, addRef } from './keys';
+import type { Config, Entry, MarkerKind, Mode, RawRef } from './types';
 
-const path = require('node:path');
-const { extractRefs, refsFromTag, addRef } = require('./keys');
+export const MARKERS = ['skip', 'fixme', 'fail'];
 
-const MARKERS = ['skip', 'fixme', 'fail'];
+interface Location {
+  file: string;
+  line: number;
+  column: number;
+}
+
+export interface Annotation {
+  type: string;
+  description?: string;
+  location?: Location;
+}
+
+/** The parts of a Playwright TestCase this package reads. */
+export interface PwTest {
+  title: string;
+  titlePath?: () => string[];
+  location?: Location;
+  annotations?: Annotation[];
+  results?: { annotations?: Annotation[] }[];
+  tags?: string[];
+}
+
+export interface PwSuite {
+  allTests(): PwTest[];
+}
 
 /** The provider an annotation type points bare keys at, if any. */
-function hintFor(type) {
+function hintFor(type: string): 'jira' | 'linear' | undefined {
   return type === 'jira' || type === 'linear' ? type : undefined;
 }
 
-function relative(rootDir, file) {
+export function relative(rootDir: string | undefined, file: string | undefined): string {
   if (!file) return '';
   const rel = rootDir ? path.relative(rootDir, file) : file;
   return (rel && !rel.startsWith('..') ? rel : file).split(path.sep).join('/');
 }
 
-/**
- * References from a test's marker reasons, issue annotations and tags.
- * Returns ref objects, each with an optional provider hint.
- */
-function refsForTest({ markers, annotations, tags }, config) {
-  const refs = [];
+/** References from a test's marker reasons, issue annotations and tags. */
+export function refsForTest(
+  { markers, annotations, tags }: { markers: Annotation[]; annotations: Annotation[]; tags?: string[] },
+  config: Pick<Config, 'keys' | 'annotationTypes'>,
+): RawRef[] {
+  const refs: RawRef[] = [];
   for (const m of markers) refs.push(...extractRefs(m.description, config.keys));
   for (const a of annotations) {
     if (!a || !config.annotationTypes.includes(a.type) || !a.description) continue;
@@ -29,13 +54,13 @@ function refsForTest({ markers, annotations, tags }, config) {
     for (const ref of extractRefs(a.description, config.keys)) refs.push(hint && !ref.provider ? { ...ref, hint } : ref);
   }
   for (const tag of tags || []) refs.push(...refsFromTag(tag, config.keys));
-  const out = [];
+  const out: RawRef[] = [];
   for (const r of refs) addRef(out, r);
   return out;
 }
 
 /** Where a Playwright test is and what it is called, as reports show it. */
-function describeTest(test, rootDir) {
+export function describeTest(test: PwTest, rootDir: string | undefined) {
   const titlePath = typeof test.titlePath === 'function' ? test.titlePath() : ['', '', '', test.title];
   return {
     titlePath,
@@ -48,23 +73,19 @@ function describeTest(test, rootDir) {
 }
 
 /**
- * Every test of a Playwright suite that carries a skip, fixme or fail marker,
- * whether static (seen at load time, also with --list) or from the run.
- * A test that appears in several projects is one entry listing them all.
- *
- * A test reported as skipped with no marker (a serial group after a failure,
- * a test cut by --max-failures) is not a skip anyone wrote, and is left out.
- *
- * commentRefs(file, markerLine) returns the references written in comments
- * next to the marker call, read from the source. They count like a skip
- * reason, so a key in the title is used only when neither names an issue.
+ * Marked tests, one entry across projects. A skip with no marker (a serial group after a
+ * failure) was written by no one, so it is left out.
  */
-function collectFromSuite(suite, config, { rootDir, origin, commentRefs }) {
-  const byKey = new Map();
+export function collectFromSuite(
+  suite: PwSuite,
+  config: Pick<Config, 'keys' | 'annotationTypes'>,
+  { rootDir, origin, commentRefs }: { rootDir?: string; origin: Mode; commentRefs?: (file: string, markerLine: number) => RawRef[] | undefined },
+): Entry[] {
+  const byKey = new Map<string, Entry & { projects: string[] }>();
   for (const test of suite.allTests()) {
     const results = test.results || [];
-    const seen = new Set();
-    const annotations = [];
+    const seen = new Set<string>();
+    const annotations: Annotation[] = [];
     for (const a of [...(test.annotations || []), ...results.flatMap((r) => r.annotations || [])]) {
       if (!a) continue;
       const loc = a.location ? `${a.location.line}:${a.location.column}` : '';
@@ -85,7 +106,7 @@ function collectFromSuite(suite, config, { rootDir, origin, commentRefs }) {
       line,
       column: test.location ? test.location.column : undefined,
       title,
-      kind: markers[0].type,
+      kind: markers[0].type as MarkerKind,
       reason: reasons.join('; ') || undefined,
       markerLine: markers[0].location ? markers[0].location.line : undefined,
       projects: [],
@@ -102,13 +123,10 @@ function collectFromSuite(suite, config, { rootDir, origin, commentRefs }) {
         }
       }
     }
-    // Titles are read only when nothing else names an issue, because a title
-    // can also name the ticket the test covers rather than the one blocking it.
+    // A title can name the ticket the test covers rather than the one blocking it.
     if (!found.length) found = titlePath.slice(3).flatMap((t) => extractRefs(t, config.keys));
     for (const r of found) addRef(entry.rawRefs, r);
     byKey.set(key, entry);
   }
   return [...byKey.values()];
 }
-
-module.exports = { collectFromSuite, refsForTest, relative, describeTest, MARKERS };

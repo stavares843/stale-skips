@@ -1,13 +1,10 @@
-'use strict';
+import { LookupError, httpError } from '../http';
+import type { Judged, JudgeOptions, Provider, ProviderOptions, RawIssue } from '../provider';
+import type { Env } from '../types';
 
-const { LookupError, httpError } = require('../http');
-
-/**
- * Validate JIRA_BASE_URL and return it without a trailing slash. Messages
- * never repeat the value, because a malformed value can hold a secret.
- */
-function checkBaseUrl(value) {
-  let url;
+/** JIRA_BASE_URL without a trailing slash. Messages never repeat the value: it can hold a secret. */
+export function checkBaseUrl(value: unknown): string {
+  let url: URL;
   try {
     url = new URL(String(value).trim());
   } catch {
@@ -19,7 +16,7 @@ function checkBaseUrl(value) {
   return String(value).trim().replace(/\/+$/, '');
 }
 
-function credentials(env) {
+function credentials(env: Env): string | undefined {
   if (env.JIRA_EMAIL && env.JIRA_API_TOKEN) {
     return `Basic ${Buffer.from(`${env.JIRA_EMAIL}:${env.JIRA_API_TOKEN}`).toString('base64')}`;
   }
@@ -27,22 +24,10 @@ function credentials(env) {
   return undefined;
 }
 
-/**
- * Jira Cloud (email and API token, Basic auth) or Server and Data Center
- * (personal access token, Bearer auth), REST API v2 or v3.
- *
- * An issue is resolved when its status category is 'done', which is what
- * Jira itself uses for the green "Done" lozenge, whatever the status is
- * called. doneStatuses replaces that with a list of status names. A resolved
- * issue whose resolution is in notFixedResolutions (Won't Do, Duplicate and
- * the like) was closed without a fix: the skip needs a decision.
- *
- * lookup() returns the raw facts, which are what the cache keeps; judge()
- * turns them into done and notFixed with the settings of the current run.
- */
-const DEFAULT_NOT_FIXED = ["Won't Do", "Won't Fix", 'Duplicate', 'Cannot Reproduce', 'Incomplete', 'Declined', 'Rejected', 'Obsolete'];
+export const DEFAULT_NOT_FIXED = ["Won't Do", "Won't Fix", 'Duplicate', 'Cannot Reproduce', 'Incomplete', 'Declined', 'Rejected', 'Obsolete'];
 
-function judge(raw, { doneStatuses, notFixedResolutions } = {}) {
+// Resolved means status category 'done', what Jira itself shows green, whatever the status is called.
+export function judge(raw: RawIssue, { doneStatuses, notFixedResolutions }: JudgeOptions = {}): Judged {
   const status = String(raw.status);
   const resolved = doneStatuses ? doneStatuses.has(status.toLowerCase()) : raw.category === 'done';
   if (!resolved) return { done: false, notFixed: false, resolution: undefined };
@@ -52,17 +37,17 @@ function judge(raw, { doneStatuses, notFixedResolutions } = {}) {
   return { done: true, notFixed: false, resolution };
 }
 
-function create(env, options = {}) {
-  // present: JIRA_BASE_URL is set, so the user means Jira, configured or not.
-  const provider = { name: 'jira', label: 'Jira', configured: false, present: Boolean(env.JIRA_BASE_URL) };
+/** Jira Cloud (email and API token) or Data Center (personal access token), REST v2 or v3. */
+export function create(env: Env, options: ProviderOptions = {}): Provider {
+  const provider: Provider = { name: 'jira', label: 'Jira', configured: false, present: Boolean(env.JIRA_BASE_URL) };
   if (!env.JIRA_BASE_URL) {
     provider.missing = 'set JIRA_BASE_URL, and JIRA_EMAIL with JIRA_API_TOKEN (Cloud) or JIRA_PAT (Data Center)';
     return provider;
   }
-  let baseUrl;
+  let baseUrl: string;
   try {
     baseUrl = checkBaseUrl(env.JIRA_BASE_URL);
-  } catch (err) {
+  } catch (err: any) {
     provider.missing = err.message;
     return provider;
   }
@@ -81,7 +66,7 @@ function create(env, options = {}) {
   provider.lookup = async (ref, { request }) => {
     const label = `Jira ${ref.key}`;
     const res = await request(
-      `${baseUrl}/rest/api/${version}/issue/${encodeURIComponent(ref.key)}?fields=status,resolution,summary`,
+      `${baseUrl}/rest/api/${version}/issue/${encodeURIComponent(ref.key as string)}?fields=status,resolution,summary`,
       { headers: { Authorization: authorization }, label },
     );
     if (res.status !== 200) {
@@ -95,10 +80,8 @@ function create(env, options = {}) {
       category: fields.status.statusCategory && fields.status.statusCategory.key ? String(fields.status.statusCategory.key) : undefined,
       resolution: fields.resolution && fields.resolution.name ? String(fields.resolution.name) : undefined,
       title: fields.summary ? String(fields.summary) : undefined,
-      url: provider.urlFor(ref),
+      url: provider.urlFor!(ref),
     };
   };
   return provider;
 }
-
-module.exports = { create, checkBaseUrl, judge, DEFAULT_NOT_FIXED };

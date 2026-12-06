@@ -1,40 +1,38 @@
-'use strict';
+import type { Bucket, Config, Counts } from './types';
 
-const BUCKETS = ['stale', 'resolved_not_fixed', 'blocked', 'untracked', 'unknown'];
+export const BUCKETS: Bucket[] = ['stale', 'resolved_not_fixed', 'blocked', 'untracked', 'unknown'];
 
-/**
- * Put each marked test in one bucket:
- *   untracked           it names no issue
- *   blocked             at least one of its issues is still open
- *   unknown             none is open, but at least one could not be checked
- *   resolved_not_fixed  all are closed, at least one without a fix (Won't Do,
- *                       Duplicate, Linear canceled, GitHub not_planned, a
- *                       pull request closed unmerged): needs a decision
- *   stale               every issue it names is resolved with a fix
- * A test with one open and one resolved issue stays blocked: the skip still
- * has a reason.
- */
-function bucketFor(test, issues) {
+/** What classify reads of an issue record. */
+export interface IssueState {
+  found: boolean;
+  done?: boolean;
+  notFixed?: boolean;
+  error?: { kind: string; message: string };
+}
+
+/** One open issue keeps a test blocked: the skip still has a reason. */
+export function bucketFor(test: { refs: string[] }, issues: Map<string, IssueState | undefined>): Bucket {
   if (!test.refs.length) return 'untracked';
   const records = test.refs.map((id) => issues.get(id));
   if (records.some((r) => r && r.found && !r.done && !r.notFixed)) return 'blocked';
   if (records.some((r) => !r || !r.found)) return 'unknown';
-  if (records.some((r) => r.notFixed)) return 'resolved_not_fixed';
+  if (records.some((r) => r!.notFixed)) return 'resolved_not_fixed';
   return 'stale';
 }
 
-function isAllowed(test, allow) {
+function isAllowed(test: { file: string }, allow: Config['allowUntracked']): boolean {
   if (!allow.globs.length) return false;
   const file = String(test.file).replace(/\\/g, '/');
   return allow.globs.some((re) => re.test(file));
 }
 
-/**
- * Bucket every test and decide whether the run should fail.
- * Returns { tests, counts, failures }.
- */
-function classify(tests, issues, config) {
-  const counts = { total: tests.length, stale: 0, resolved_not_fixed: 0, blocked: 0, untracked: 0, unknown: 0, allowedUntracked: 0 };
+/** Bucket every test and decide whether the run should fail. */
+export function classify<T extends { refs: string[]; file: string }>(
+  tests: T[],
+  issues: Map<string, IssueState | undefined>,
+  config: Pick<Config, 'failOn' | 'allowUntracked' | 'failOnLookupError'>,
+): { tests: (T & { bucket: Bucket; allowed?: boolean })[]; counts: Counts; failures: string[] } {
+  const counts: Counts = { total: tests.length, stale: 0, resolved_not_fixed: 0, blocked: 0, untracked: 0, unknown: 0, allowedUntracked: 0 };
   const out = tests.map((t) => {
     const bucket = bucketFor(t, issues);
     const allowed = bucket === 'untracked' && isAllowed(t, config.allowUntracked);
@@ -43,7 +41,7 @@ function classify(tests, issues, config) {
     return { ...t, bucket, allowed: allowed || undefined };
   });
 
-  const failures = [];
+  const failures: string[] = [];
   if (config.failOn.has('stale') && counts.stale) {
     failures.push(`${counts.stale} stale skip${counts.stale === 1 ? '' : 's'}: the blocking issue is resolved`);
   }
@@ -66,5 +64,3 @@ function classify(tests, issues, config) {
   }
   return { tests: out, counts, failures };
 }
-
-module.exports = { classify, bucketFor, BUCKETS };

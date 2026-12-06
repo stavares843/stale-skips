@@ -1,9 +1,8 @@
-'use strict';
+import { mask } from './mask';
+import type { Bucket, Env, Issue, MarkedTest, Report } from './types';
 
-const { mask } = require('./mask');
-
-const ORDER = ['stale', 'resolved_not_fixed', 'unknown', 'untracked', 'blocked'];
-const HEADINGS = {
+export const ORDER: Bucket[] = ['stale', 'resolved_not_fixed', 'unknown', 'untracked', 'blocked'];
+export const HEADINGS: Record<Bucket, string> = {
   stale: 'STALE: the blocking issue is resolved, turn these back on',
   resolved_not_fixed: 'RESOLVED_NOT_FIXED: the issue was closed without a fix, needs a decision',
   unknown: 'UNKNOWN: the issue could not be checked',
@@ -11,11 +10,11 @@ const HEADINGS = {
   blocked: 'BLOCKED: the issue is still open, the skip is fine',
 };
 
-function plural(n, word) {
+export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-function issueState(issue) {
+export function issueState(issue: Issue | undefined): string {
   if (!issue) return 'not looked up';
   if (issue.found) {
     const res = issue.resolution && issue.resolution.toLowerCase() !== String(issue.status).toLowerCase() ? ` (${issue.resolution})` : '';
@@ -27,26 +26,26 @@ function issueState(issue) {
   return `${issue.error.kind.replace('_', ' ')}: ${issue.error.message}`;
 }
 
-function location(t) {
+function location(t: MarkedTest): string {
   return `${t.file}${t.line ? `:${t.line}` : ''}`;
 }
 
-function tags(t, report) {
-  const out = [t.kind];
+function tags(t: MarkedTest, report: Report): string {
+  const out: string[] = [t.kind];
   if (t.conditional) out.push('conditional');
   if (t.origin === 'scan' && report.mode !== 'scan') out.push('found by scan');
   if (t.allowed) out.push('allowed');
   return out.join(', ');
 }
 
-function sortTests(tests) {
+export function sortTests(tests: MarkedTest[]): MarkedTest[] {
   return [...tests].sort((a, b) => ORDER.indexOf(a.bucket) - ORDER.indexOf(b.bucket)
     || String(a.file).localeCompare(String(b.file)) || (a.line || 0) - (b.line || 0));
 }
 
 /** The modes and context of a report, in one line. */
-function describeRun(report) {
-  const bits = [];
+export function describeRun(report: Report): string {
+  const bits: string[] = [];
   if (report.mode === 'list') bits.push('list mode');
   if (report.mode === 'scan') bits.push('static scan');
   if (report.shard) bits.push(`shard ${report.shard.current} of ${report.shard.total}`);
@@ -54,12 +53,12 @@ function describeRun(report) {
 }
 
 /** A copy of the report with no issue titles, for outputs that should not carry them. */
-function withoutTitles(report) {
-  return { ...report, issues: report.issues.map(({ title, ...rest }) => rest) };
+export function withoutTitles(report: Report): Report {
+  return { ...report, issues: report.issues.map(({ title: _title, ...rest }) => rest) };
 }
 
 /** The issues the time budget left unchecked, in one line. */
-function budgetLine(budget) {
+export function budgetLine(budget: NonNullable<Report['budget']>): string {
   const shown = budget.starved.slice(0, 20).join(', ');
   const more = budget.starved.length > 20 ? ` and ${budget.starved.length - 20} more` : '';
   return `BUDGET: ${plural(budget.starved.length, 'issue')} not checked, the total time budget of ${budget.totalTimeout} ms ran out: ${shown}${more}. `
@@ -67,15 +66,15 @@ function budgetLine(budget) {
 }
 
 /** The summary printed at the end of a run. */
-function formatText(report, { maxLines = 50, env = process.env } = {}) {
+export function formatText(report: Report, { maxLines = 50, env = process.env }: { maxLines?: number; env?: Env } = {}): string {
   const issues = new Map(report.issues.map((i) => [i.id, i]));
   const { counts } = report;
   const cached = report.issues.filter((i) => i.cached).length;
-  const lines = [];
+  const lines: string[] = [];
   lines.push(`stale-skips: ${plural(counts.total, 'marked test')}${describeRun(report)}, `
     + `${plural(report.issues.length, 'issue')} checked${cached ? ` (${cached} from cache)` : ''}`);
   lines.push('');
-  const pad = (s, n) => s + ' '.repeat(Math.max(1, n - s.length));
+  const pad = (s: string, n: number): string => s + ' '.repeat(Math.max(1, n - s.length));
   lines.push(`  ${pad('STALE', 20)}${counts.stale}`);
   lines.push(`  ${pad('RESOLVED_NOT_FIXED', 20)}${counts.resolved_not_fixed || 0}`);
   lines.push(`  ${pad('BLOCKED', 20)}${counts.blocked}`);
@@ -108,11 +107,7 @@ function formatText(report, { maxLines = 50, env = process.env } = {}) {
   return mask(lines.join('\n'), env);
 }
 
-module.exports = { formatText, issueState, sortTests, describeRun, plural, budgetLine, withoutTitles, ORDER, HEADINGS };
-
-// ------------------------------------------------------------ markdown
-
-function cell(value) {
+function cell(value: unknown): string {
   return String(value === undefined || value === null ? '' : value)
     .replace(/\r?\n/g, ' ')
     .replace(/&/g, '&amp;')
@@ -121,33 +116,29 @@ function cell(value) {
     .replace(/\|/g, '\\|');
 }
 
-function code(value) {
+function code(value: unknown): string {
   return `\`${String(value).replace(/`/g, "'").replace(/\|/g, '\\|')}\``;
 }
 
-function issueLink(issue, id) {
+function issueLink(issue: Issue | undefined, id: string): string {
   if (!issue) return cell(id);
   const label = cell(issue.label);
   const linked = issue.url ? `[${label}](${issue.url})` : label;
   return issue.title ? `${linked} ${cell(issue.title)}` : linked;
 }
 
-function mdState(issue) {
+function mdState(issue: Issue | undefined): string {
   if (!issue) return 'not looked up';
   if (issue.found) return cell(issueState(issue));
   if (issue.error && issue.error.kind === 'not_configured') return `${cell(issue.providerLabel)} not configured`;
   return issue.error ? `${cell(issue.error.kind.replace('_', ' '))}: ${cell(issue.error.message)}` : 'unknown';
 }
 
-/**
- * A markdown report for a pull request comment or $GITHUB_STEP_SUMMARY:
- * the counts, then a table per bucket. Blocked tests are folded away,
- * because they need no action.
- */
-function formatMarkdown(report, { maxLines = 50, env = process.env } = {}) {
+/** Markdown for a PR comment or the step summary. Blocked tests are folded away: they need no action. */
+export function formatMarkdown(report: Report, { maxLines = 50, env = process.env }: { maxLines?: number; env?: Env } = {}): string {
   const issues = new Map(report.issues.map((i) => [i.id, i]));
   const { counts } = report;
-  const out = [];
+  const out: string[] = [];
   const headline = counts.stale
     ? `${plural(counts.stale, 'stale skip')} to turn back on`
     : 'no stale skips';
@@ -166,7 +157,7 @@ function formatMarkdown(report, { maxLines = 50, env = process.env } = {}) {
   if (report.budget) out.push('', `**${cell(budgetLine(report.budget))}**`);
 
   const sorted = sortTests(report.tests);
-  const section = (bucket, heading, header, row, fold) => {
+  const section = (bucket: Bucket, heading: string, header: string, row: (t: MarkedTest) => string, fold?: boolean): void => {
     const list = sorted.filter((t) => t.bucket === bucket);
     if (!list.length) return;
     out.push('');
@@ -177,9 +168,9 @@ function formatMarkdown(report, { maxLines = 50, env = process.env } = {}) {
     if (list.length > maxLines) out.push('', `...and ${list.length - maxLines} more, in the JSON report.`);
     if (fold) out.push('', '</details>');
   };
-  const where = (t) => `${code(`${t.file}${t.line ? `:${t.line}` : ''}`)} ${cell(t.title)}`;
-  const marker = (t) => [t.kind, t.conditional ? 'conditional' : '', t.origin === 'scan' && report.mode !== 'scan' ? 'found by scan' : ''].filter(Boolean).join(', ');
-  const refsCol = (t, fn) => t.refs.map((id) => fn(issues.get(id), id)).join('<br>');
+  const where = (t: MarkedTest): string => `${code(`${t.file}${t.line ? `:${t.line}` : ''}`)} ${cell(t.title)}`;
+  const marker = (t: MarkedTest): string => [t.kind, t.conditional ? 'conditional' : '', t.origin === 'scan' && report.mode !== 'scan' ? 'found by scan' : ''].filter(Boolean).join(', ');
+  const refsCol = (t: MarkedTest, fn: (issue: Issue | undefined, id: string) => string): string => t.refs.map((id) => fn(issues.get(id), id)).join('<br>');
 
   section('stale', 'Stale: turn these back on', '| Test | Marker | Issue | Status |',
     (t) => `| ${where(t)} | ${marker(t)} | ${refsCol(t, issueLink)} | ${refsCol(t, (i) => mdState(i))} |`);
@@ -201,9 +192,6 @@ function formatMarkdown(report, { maxLines = 50, env = process.env } = {}) {
 }
 
 /** The JSON report, masked. */
-function formatJson(report, { env = process.env } = {}) {
+export function formatJson(report: Report, { env = process.env }: { env?: Env } = {}): string {
   return mask(`${JSON.stringify(report, null, 2)}\n`, env);
 }
-
-module.exports.formatMarkdown = formatMarkdown;
-module.exports.formatJson = formatJson;
