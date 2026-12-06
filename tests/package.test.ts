@@ -2,16 +2,42 @@ import test = require('node:test');
 import assert = require('node:assert/strict');
 import path = require('node:path');
 import fs = require('node:fs');
+import { spawn } from 'node:child_process';
 import Reporter = require('stale-skips');
 const pkg = require('../package.json');
+
+const ROOT = path.join(__dirname, '..');
+const BLOCKS = ['analyze', 'extractRefs', 'resolveOptions', 'formatText', 'formatMarkdown', 'formatJson', 'writeReports', 'scanFiles', 'findFiles', 'scanSource', 'mask'];
+
+/** Run a script in a fresh Node, so no module this process already loaded can hide a gap. */
+function runNode(script: string): Promise<{ code: number | null; output: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['-e', script], { cwd: ROOT });
+    let output = '';
+    child.stdout.on('data', (d) => { output += d; });
+    child.stderr.on('data', (d) => { output += d; });
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, output }));
+  });
+}
 
 test('the CommonJS entry is the reporter class, with the building blocks attached', () => {
   assert.equal(typeof Reporter, 'function');
   assert.equal(Reporter.default, Reporter);
-  for (const name of ['analyze', 'extractRefs', 'scanFiles', 'findFiles', 'formatMarkdown', 'formatJson', 'mask', 'writeReports']) {
+  for (const name of BLOCKS) {
     assert.equal(typeof (Reporter as unknown as Record<string, unknown>)[name], 'function', name);
   }
   assert.equal(require('stale-skips/reporter'), Reporter);
+});
+
+test('stale-skips/reporter loaded on its own has every building block its types declare', async () => {
+  const script = `const R = require('stale-skips/reporter');
+const missing = ${JSON.stringify(BLOCKS)}.filter((n) => typeof R[n] !== 'function');
+if (R.default !== R) missing.push('default');
+console.log(missing.join(', '));`;
+  const { code, output } = await runNode(script);
+  assert.equal(code, 0, output);
+  assert.equal(output.trim(), '', `missing from stale-skips/reporter: ${output}`);
 });
 
 test('the ESM entry has the same exports', async () => {
@@ -22,7 +48,6 @@ test('the ESM entry has the same exports', async () => {
 });
 
 test('every file the manifest points at exists', () => {
-  const root = path.join(__dirname, '..');
   const targets: string[] = [pkg.main, pkg.types, ...Object.values(pkg.bin) as string[]];
   // Conditions nest: import and default each carry their own types.
   const walk = (entry: unknown): void => {
@@ -30,6 +55,6 @@ test('every file the manifest points at exists', () => {
     else for (const v of Object.values(entry as object)) walk(v);
   };
   for (const entry of Object.values(pkg.exports)) walk(entry);
-  for (const t of targets) assert.ok(fs.existsSync(path.join(root, t)), t);
+  for (const t of targets) assert.ok(fs.existsSync(path.join(ROOT, t)), t);
   assert.equal(pkg.peerDependenciesMeta['@playwright/test'].optional, true);
 });

@@ -19,8 +19,8 @@
       }
     },
     "./reporter": {
-      "types": "./dist/lib/reporter.d.ts",
-      "default": "./dist/lib/reporter.js"
+      "types": "./dist/lib/index.d.ts",
+      "default": "./dist/lib/index.js"
     },
     "./package.json": "./package.json"
   },
