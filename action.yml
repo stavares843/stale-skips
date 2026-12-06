@@ -1,0 +1,99 @@
+name: stale-skips
+description: Find skipped and fixme tests whose blocking Jira, Linear or GitHub issue is already resolved.
+author: Sara Tavares
+branding:
+  icon: check-square
+  color: orange
+
+inputs:
+  paths:
+    description: Test files, folders or globs to scan, separated by spaces. Default is the whole repository.
+    required: false
+    default: '.'
+  fail-on:
+    description: Fail the step on any of stale, untracked, unknown (comma separated). Default is to only report.
+    required: false
+    default: ''
+  allow-untracked:
+    description: Untracked skips to allow, as a count or as file globs separated by spaces.
+    required: false
+    default: ''
+  args:
+    description: More command line options, such as "--projects PROJ,ENG --linear-teams ENG".
+    required: false
+    default: ''
+  jira-base-url:
+    description: Jira site URL, such as https://example.atlassian.net.
+    required: false
+    default: ''
+  jira-email:
+    description: Jira Cloud account email, used with jira-api-token.
+    required: false
+    default: ''
+  jira-api-token:
+    description: Jira Cloud API token. Pass it from a secret.
+    required: false
+    default: ''
+  jira-pat:
+    description: Jira Data Center personal access token. Pass it from a secret.
+    required: false
+    default: ''
+  linear-api-key:
+    description: Linear API key. Pass it from a secret.
+    required: false
+    default: ''
+  github-token:
+    description: Token for GitHub issue lookups. The workflow token is enough for issues in the same repository.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  stale:
+    description: Number of stale skips.
+    value: ${{ steps.check.outputs.stale }}
+  untracked:
+    description: Number of skips with no issue reference.
+    value: ${{ steps.check.outputs.untracked }}
+  unknown:
+    description: Number of skips whose issue could not be checked.
+    value: ${{ steps.check.outputs.unknown }}
+  blocked:
+    description: Number of skips whose issue is still open.
+    value: ${{ steps.check.outputs.blocked }}
+
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      # Inputs reach the script through the environment only, never by
+      # expansion inside it, so a value cannot inject shell code.
+      env:
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_ALLOW_UNTRACKED: ${{ inputs.allow-untracked }}
+        INPUT_ARGS: ${{ inputs.args }}
+        JIRA_BASE_URL: ${{ inputs.jira-base-url }}
+        JIRA_EMAIL: ${{ inputs.jira-email }}
+        JIRA_API_TOKEN: ${{ inputs.jira-api-token }}
+        JIRA_PAT: ${{ inputs.jira-pat }}
+        LINEAR_API_KEY: ${{ inputs.linear-api-key }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -u
+        read -r -a paths <<< "$INPUT_PATHS"
+        read -r -a extra <<< "$INPUT_ARGS"
+        args=("${paths[@]}")
+        if [ -n "$INPUT_FAIL_ON" ]; then args+=(--fail-on "$INPUT_FAIL_ON"); fi
+        if [ -n "$INPUT_ALLOW_UNTRACKED" ]; then
+          read -r -a allow <<< "$INPUT_ALLOW_UNTRACKED"
+          for a in "${allow[@]}"; do args+=(--allow-untracked "$a"); done
+        fi
+        report="$RUNNER_TEMP/stale-skips.json"
+        code=0
+        node "$ACTION_PATH/bin/stale-skips.js" "${args[@]}" ${extra[@]+"${extra[@]}"} --json="$report" || code=$?
+        if [ -f "$report" ]; then
+          node -e 'const c = require(process.argv[1]).counts; for (const k of ["stale", "untracked", "unknown", "blocked"]) console.log(`${k}=${c[k]}`);' "$report" >> "$GITHUB_OUTPUT"
+        fi
+        exit "$code"
