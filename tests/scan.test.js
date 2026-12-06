@@ -198,3 +198,36 @@ test('a "<" that is not a JSX element stays punctuation', () => {
   assert.ok(tokenize('<div>a</div>').tokens.every((t) => t.type === 'jsx'));
   assert.ok(!tokenize('<div>a</div>', { jsx: false }).tokens.some((t) => t.type === 'jsx'));
 });
+
+test('runIf alone is not a skip; an explicit skip in the same chain is', () => {
+  const src = "it.runIf(process.env.CI)('runs on CI PROJ-1', () => {});\nit.skip.runIf(process.env.CI)('always skipped PROJ-2', () => {});";
+  assert.deepEqual(scanSource(src, 'x.test.js', config).map((e) => [e.line, e.kind, e.rawRefs.map(refId)]), [[2, 'skip', ['key:PROJ-2']]]);
+});
+
+test('an else branch makes a one-line skip conditional', () => {
+  const src = "test('a', async () => {\n  if (x) { go(); } else test.skip();\n});";
+  const [e] = scanSource(src, 'x.spec.js', config);
+  assert.equal(e.conditional, true);
+});
+
+test('a template nested in a template expression does not end the outer one early', () => {
+  const src = "const s = `a ${`}`} b`; test.skip(true, 'PROJ-1');\nconst t = `${'}'}`; test.skip(true, 'PROJ-2');";
+  assert.deepEqual(scanSource(src, 'x.spec.js', config).map((e) => e.rawRefs.map(refId)), [['key:PROJ-1'], ['key:PROJ-2']]);
+});
+
+test('a template literal annotation description is read', () => {
+  const src = "test('a', { annotation: { type: 'issue', description: `PROJ-3` } }, async () => {\n  test.skip();\n});";
+  assert.deepEqual(scanSource(src, 'x.spec.js', config)[0].rawRefs.map(refId), ['key:PROJ-3']);
+});
+
+test('findFiles never looks inside node_modules', (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-skips-find-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'node_modules', 'dep'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'node_modules', 'dep', 'x.spec.js'), '');
+  fs.writeFileSync(path.join(dir, 'a.spec.js'), '');
+  assert.deepEqual(findFiles(['.'], dir).map((f) => path.relative(dir, f)), ['a.spec.js']);
+  assert.deepEqual(findFiles(['**/*.js'], dir).map((f) => path.relative(dir, f)), ['a.spec.js']);
+});

@@ -141,3 +141,18 @@ test('Linear cache identity: one per API key, without the key in it', () => {
   assert.ok(a.startsWith('https://api.linear.app/graphql#'));
   assert.ok(!a.includes('workspace-a'));
 });
+
+test('an entry from the future is not trusted, and expired entries are dropped on save', (t) => {
+  const file = tmpFile(t);
+  let now = 1_000_000;
+  const a = new Cache({ file, ttl: 60_000, now: () => now });
+  a.set('s', 'old', { status: 'Done' });
+  now += 60_001;
+  a.set('s', 'new', { status: 'Open' });
+  assert.equal(a.save(), undefined);
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(Object.keys(stored.entries), ['s|new']);
+
+  const past = new Cache({ file, ttl: 60_000, now: () => now - 1000 });
+  assert.equal(past.get('s', 'new'), undefined, 'written after "now": a clock went backwards');
+});

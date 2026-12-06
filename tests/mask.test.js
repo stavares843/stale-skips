@@ -75,3 +75,10 @@ test('an injected env is masked everywhere, not only process.env', async (t) => 
     assert.ok(!out.includes(secret));
   }
 });
+
+test('a 410 is not_found, like a 404', () => {
+  const { httpError } = require('../lib/http');
+  assert.equal(httpError('x', { status: 410 }).kind, 'not_found');
+  assert.equal(httpError('x', { status: 404 }).kind, 'not_found');
+  assert.equal(httpError('x', { status: 418 }).kind, 'http');
+});

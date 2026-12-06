@@ -109,3 +109,24 @@ test('bad options throw at construction', () => {
   assert.throws(() => new Reporter({ failOn: 'everything' }), /failOn/);
   assert.throws(() => new Reporter({ token: 'x' }), /must not be passed as an option/);
 });
+
+test('only skip, fixme and fail are markers; a title key is a fallback only', async (t) => {
+  await setup(t);
+  const reporter = new Reporter({ cacheTtl: 0, outputDir: false, scanSources: false });
+  await runReporter(reporter, [
+    makeTest({ title: 'slow only PROJ-1', line: 10, annotations: [{ type: 'slow' }] }),
+    makeTest({ title: 'covers PROJ-2', line: 20, annotations: [{ type: 'skip', description: 'blocked by PROJ-1' }] }),
+    makeTest({ title: 'title only PROJ-3', line: 30, annotations: [{ type: 'skip' }] }),
+  ]);
+  assert.deepEqual(reporter.report.tests.map((x) => [x.title, x.refs]), [
+    ['covers PROJ-2', ['jira:PROJ-1']],
+    ['title only PROJ-3', ['jira:PROJ-3']],
+  ]);
+});
+
+test('an internal error fails the run only with failOnLookupError', async (t) => {
+  await setup(t);
+  const broken = [{ title: 'x', annotations: [{ type: 'skip' }], results: [], titlePath: () => { throw new Error('boom'); } }];
+  assert.equal(await runReporter(new Reporter({ cacheTtl: 0, outputDir: false, scanSources: false }), broken), undefined);
+  assert.deepEqual(await runReporter(new Reporter({ cacheTtl: 0, outputDir: false, scanSources: false, failOnLookupError: true }), broken), { status: 'failed' });
+});

@@ -83,3 +83,30 @@ test('resolved_not_fixed: reported, but failOn stale does not count it', () => {
   const unknownFirst = classify([t(['github:example/repo#4', 'jira:PROJ-3'])], issues, cfg());
   assert.equal(unknownFirst.tests[0].bucket, 'unknown', 'an unchecked issue might still be open');
 });
+
+test('failOnLookupError counts a provider that is not configured', () => {
+  const missing = new Map([['linear:ENG-1', { id: 'linear:ENG-1', found: false, error: { kind: 'not_configured', message: 'Linear is not configured' } }]]);
+  assert.deepEqual(classify([t(['linear:ENG-1'])], missing, cfg({ failOnLookupError: true })).failures, ['1 issue lookup failed']);
+});
+
+test('allowUntracked globs match Windows paths too', () => {
+  const r = classify([t([], { file: 'tests\\mobile\\menu.spec.ts' })], issues, cfg({ failOn: ['untracked'], allowUntracked: ['tests/mobile/**'] }));
+  assert.equal(r.tests[0].allowed, true);
+  assert.deepEqual(r.failures, []);
+});
+
+test('a leading **/ in a glob also matches at the top level', () => {
+  const { globToRegExp } = require('../lib/glob');
+  const re = globToRegExp('**/legacy/*.spec.ts');
+  assert.ok(re.test('legacy/a.spec.ts'));
+  assert.ok(re.test('tests/legacy/a.spec.ts'));
+  assert.ok(!re.test('tests/legacy/deep/a.spec.ts'));
+});
+
+test('more option checks: credential-like names and maxLines', () => {
+  assert.throws(() => cfg({ email: 'qa@example.com' }), /must not be passed as an option/);
+  assert.throws(() => cfg({ jiraEmail: 'qa@example.com' }), /must not be passed as an option/);
+  assert.throws(() => cfg({ maxLines: 0 }), /maxLines must be a positive whole number/);
+  assert.throws(() => cfg({ maxLines: 1.5 }), /maxLines must be a positive whole number/);
+  assert.equal(cfg({ maxLines: 1 }).maxLines, 1);
+});

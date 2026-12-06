@@ -90,3 +90,9 @@ test('the cache is used between CLI runs', async (t) => {
   assert.equal(jira.requests.length, first);
   assert.match(second.out, /from cache/);
 });
+
+test('--allow-untracked takes a count or globs, not both', async () => {
+  const { code, err } = await run(['mocha.spec.js', '--allow-untracked', '2', '--allow-untracked', 'x/**'], { GITHUB_API_URL: DEAD, LINEAR_API_URL: DEAD });
+  assert.equal(code, 2);
+  assert.match(err, /either one count or globs, not both/);
+});
