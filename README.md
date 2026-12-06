@@ -307,6 +307,13 @@ Credentials come from the environment and nowhere else.
   `merged`; one closed without merging is `closed-unmerged` and
   RESOLVED_NOT_FIXED. Without `GITHUB_TOKEN` the API allows 60 lookups an
   hour.
+- **GitHub Enterprise.** On GitHub Enterprise Server, Actions sets
+  `GITHUB_API_URL` and `GITHUB_SERVER_URL`, and both are used: issue URLs on
+  that host are read, and `owner/repo#7` and `see #7` point at it. Every
+  GitHub reference records its host. One on a different host than the API
+  serves (a github.com link in an Enterprise repository, say) is not sent to
+  the wrong API: it is reported as `other host` and the test is UNKNOWN.
+  Links fall back to the reference's own host.
 - `doneStatuses: ['Done', 'Released']` replaces the built-in notion with a
   list of status names, for every provider or per provider:
   `{ jira: ['Released'], linear: ['Merged'] }`.

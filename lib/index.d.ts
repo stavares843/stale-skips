@@ -80,7 +80,7 @@ declare namespace StaleSkips {
     url?: string;
     cached?: boolean;
     error?: {
-      kind: 'not_found' | 'no_access' | 'not_configured' | 'invalid' | 'http' | 'network' | 'timeout' | 'budget' | 'not_sent';
+      kind: 'not_found' | 'no_access' | 'not_configured' | 'invalid' | 'other_host' | 'http' | 'network' | 'timeout' | 'budget' | 'not_sent';
       message: string;
     };
   }
@@ -125,6 +125,8 @@ declare namespace StaleSkips {
     key?: string;
     repo?: string;
     number?: number;
+    /** For GitHub: the host the reference points at, github.com or an Enterprise host. */
+    host?: string;
   }
 }
 

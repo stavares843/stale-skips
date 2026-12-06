@@ -104,7 +104,7 @@ test('GitHub pull request URLs are read as references', () => {
 
 test('GitHub Enterprise issue URLs are read when githubHost is set', () => {
   assert.deepEqual(ids('https://github.example.com/team/app/issues/3'), []);
-  assert.deepEqual(ids('https://github.example.com/team/app/issues/3', { githubHost: 'github.example.com' }), ['github:team/app#3']);
+  assert.deepEqual(ids('https://github.example.com/team/app/issues/3', { githubHost: 'github.example.com' }), ['github:github.example.com/team/app#3']);
 });
 
 test('tags', () => {

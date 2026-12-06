@@ -93,3 +93,33 @@ test('a pull request is done when merged; closed unmerged needs a decision', asy
   const tests = [10, 11, 12].map((n) => ({ file: 'a.spec.ts', line: n, title: `t${n}`, kind: 'skip', refs: [`github:example/repo#${n}`] }));
   assert.deepEqual(classify(tests, results, resolveOptions({ cacheTtl: 0 }, {})).tests.map((x) => x.bucket), ['stale', 'resolved_not_fixed', 'blocked']);
 });
+
+test('GitHub Enterprise: refs carry their host, and one on the other host is marked, not sent', async (t) => {
+  const server = await mockGitHub(t);
+  const { lookupAll, createProviders } = require('../lib/lookup');
+  const { extractRefs, refId } = require('../lib/keys');
+  const { resolveOptions } = require('../lib/options');
+  const env = { GITHUB_API_URL: server.url, GITHUB_SERVER_URL: 'https://ghe.example.com' };
+  const config = resolveOptions({ cacheTtl: 0 }, env);
+  assert.equal(config.keys.githubHost, 'ghe.example.com');
+  const refs = extractRefs('example/repo#1 https://ghe.example.com/example/repo/issues/3 https://github.com/example/repo/issues/2', config.keys);
+  assert.deepEqual(refs.map(refId), ['github:ghe.example.com/example/repo#3', 'github:example/repo#2', 'github:ghe.example.com/example/repo#1']);
+  const results = await lookupAll(refs, { providers: createProviders(env, config) });
+  assert.equal(results.get('github:ghe.example.com/example/repo#1').status, 'closed');
+  const other = results.get('github:example/repo#2');
+  assert.equal(other.error.kind, 'other_host');
+  assert.match(other.error.message, /on github\.com, but the GitHub API in use answers for ghe\.example\.com/);
+  assert.equal(other.url, 'https://github.com/example/repo/issues/2');
+  assert.equal(server.requests.length, 2, 'the github.com reference was not sent to the Enterprise API');
+});
+
+test('the fallback link uses the reference host, not github.com', async (t) => {
+  const server = await startMock(() => ({ status: 200, json: { state: 'open', title: 'no html_url' } }));
+  t.after(() => server.close());
+  const p = github.create({ GITHUB_API_URL: server.url }, { githubHost: 'ghe.example.com' });
+  const raw = await p.lookup({ repo: 'team/app', number: 4, host: 'ghe.example.com' }, ctx);
+  assert.equal(raw.url, 'https://ghe.example.com/team/app/issues/4');
+  assert.equal(github.create({}).urlFor({ repo: 'a/b', number: 1 }), 'https://github.com/a/b/issues/1');
+  const { resolveOptions } = require('../lib/options');
+  assert.equal(resolveOptions({ cacheTtl: 0 }, { GITHUB_SERVER_URL: 'https://github.com' }).keys.githubHost, undefined);
+});
