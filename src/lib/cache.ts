@@ -2,6 +2,8 @@ import crypto = require('node:crypto');
 import fs = require('node:fs');
 import os = require('node:os');
 import path = require('node:path');
+import { errorCode, errorMessage, isObject } from './errors';
+import type { RawIssue } from './provider';
 
 // 2: entries hold the provider's raw answer, not a done flag.
 const CACHE_VERSION = 2;
@@ -24,13 +26,13 @@ export function defaultCacheFile(cwd: string = process.cwd()): string {
  * so done is judged with the current run's settings. Never holds credentials.
  */
 export class Cache {
-  declare file: string | undefined;
-  declare ttl: number;
-  declare now: () => number;
-  declare uid: (() => number) | undefined;
-  declare entries: Record<string, CacheEntry> | undefined;
-  declare dirty: boolean;
-  declare problem: string | undefined;
+  file: string | undefined;
+  ttl: number;
+  now: () => number;
+  uid: (() => number) | undefined;
+  entries: Record<string, CacheEntry> | undefined = undefined;
+  dirty = false;
+  problem: string | undefined = undefined;
 
   constructor({
     file,
@@ -42,9 +44,6 @@ export class Cache {
     this.ttl = ttl as number;
     this.now = now;
     this.uid = uid;
-    this.entries = undefined;
-    this.dirty = false;
-    this.problem = undefined;
   }
 
   get enabled(): boolean {
@@ -57,8 +56,8 @@ export class Cache {
     let st: fs.Stats;
     try {
       st = fs.lstatSync(dir);
-    } catch (err: any) {
-      return err.code === 'ENOENT' ? undefined : `cache not used: ${err.message}`;
+    } catch (err: unknown) {
+      return errorCode(err) === 'ENOENT' ? undefined : `cache not used: ${errorMessage(err)}`;
     }
     if (!st.isDirectory()) return `cache not used: ${dir} is not a folder`;
     if (this.uid && st.uid !== this.uid()) return `cache not used: ${dir} is not owned by the current user`;
@@ -77,8 +76,8 @@ export class Cache {
     try {
       const data = JSON.parse(fs.readFileSync(this.file as string, 'utf8'));
       if (data && data.version === CACHE_VERSION && data.entries && typeof data.entries === 'object') this.entries = data.entries;
-    } catch (err: any) {
-      if (err.code !== 'ENOENT') this.problem = `cache file ignored: ${err.message}`;
+    } catch (err: unknown) {
+      if (errorCode(err) !== 'ENOENT') this.problem = `cache file ignored: ${errorMessage(err)}`;
     }
     return this.entries as Record<string, CacheEntry>;
   }
@@ -87,12 +86,13 @@ export class Cache {
     return `${identity || ''}|${id}`;
   }
 
-  /** The stored result, or undefined when there is none or it is older than ttl. */
-  get(identity: string | undefined, id: string): any {
+  /** The stored answer, or undefined when there is none, it is older than ttl, or it is not shaped like one. */
+  get(identity: string | undefined, id: string): RawIssue | undefined {
     if (!this.enabled) return undefined;
     const entry = this.load()[this.key(identity, id)];
     if (!entry || typeof entry.at !== 'number' || this.now() - entry.at > this.ttl || this.now() < entry.at) return undefined;
-    return entry.result;
+    const { result } = entry;
+    return isObject(result) && typeof result.status === 'string' ? result as unknown as RawIssue : undefined;
   }
 
   set(identity: string | undefined, id: string, result: unknown): void {
@@ -120,8 +120,8 @@ export class Cache {
       fs.renameSync(tmp, file);
       this.dirty = false;
       return undefined;
-    } catch (err: any) {
-      return `cache not saved: ${err.message}`;
+    } catch (err: unknown) {
+      return `cache not saved: ${errorMessage(err)}`;
     }
   }
 }

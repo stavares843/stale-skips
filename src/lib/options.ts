@@ -36,7 +36,7 @@ export const FAIL_ON: FailOn[] = ['stale', 'resolved_not_fixed', 'untracked', 'u
 // so credentials come from the environment only and secret-looking names are refused.
 const SECRET_OPTION = /token|secret|password|apikey|api_key|credential|^pat$|^jiraPat$|^email$|^jiraEmail$/i;
 
-export function secretOptionsPassed(options: object = {}): string[] {
+function secretOptionsPassed(options: object = {}): string[] {
   return Object.keys(options).filter((k) => SECRET_OPTION.test(k));
 }
 
@@ -77,52 +77,78 @@ export function resolveOptions(
     else throw new Error(message);
   }
 
-  // Built up loosely, then checked field by field below.
-  const c: Record<string, any> = { ...DEFAULTS };
-  for (const [k, v] of Object.entries(options)) if (v !== undefined && known(k)) c[k] = v;
+  // Each value is checked before it goes into the Config.
+  const o: Record<string, unknown> = { ...DEFAULTS };
+  for (const [k, v] of Object.entries(options)) if (v !== undefined && known(k)) o[k] = v;
 
-  let failOn = c.failOn;
-  if (typeof failOn === 'string') failOn = [failOn];
+  const failOn = typeof o.failOn === 'string' ? [o.failOn] : o.failOn;
   if (!Array.isArray(failOn) || !failOn.every((f) => FAIL_ON.includes(f))) {
-    throw new Error(`failOn must be a list of ${FAIL_ON.map((f) => `'${f}'`).join(', ')}, got ${JSON.stringify(c.failOn)}`);
+    throw new Error(`failOn must be a list of ${FAIL_ON.map((f) => `'${f}'`).join(', ')}, got ${JSON.stringify(o.failOn)}`);
   }
-  c.failOn = new Set(failOn);
 
-  const allow = c.allowUntracked;
-  if (allow === undefined || allow === null) c.allowUntracked = { count: 0, globs: [] };
-  else if (typeof allow === 'number' && Number.isInteger(allow) && allow >= 0) c.allowUntracked = { count: allow, globs: [] };
+  const allow = o.allowUntracked;
+  let allowUntracked: Config['allowUntracked'];
+  if (allow === undefined || allow === null) allowUntracked = { count: 0, globs: [] };
+  else if (typeof allow === 'number' && Number.isInteger(allow) && allow >= 0) allowUntracked = { count: allow, globs: [] };
   else if (typeof allow === 'string' || (Array.isArray(allow) && allow.every((g) => typeof g === 'string' && g))) {
-    const globs: string[] = ([] as string[]).concat(allow);
-    c.allowUntracked = { count: 0, globs: globs.map(globToRegExp), patterns: globs };
+    allowUntracked = { count: 0, globs: ([] as string[]).concat(allow).map(globToRegExp) };
   } else {
     throw new Error('allowUntracked must be a number of untracked skips to allow, or a list of globs');
   }
 
-  c.timeout = positive(c.timeout, 'timeout');
-  c.totalTimeout = positive(c.totalTimeout, 'totalTimeout');
-  if (!(typeof c.cacheTtl === 'number' && c.cacheTtl >= 0)) throw new Error('cacheTtl must be a number of milliseconds, 0 to turn the cache off');
-  if (typeof c.outputDir !== 'string' && c.outputDir !== false) throw new Error('outputDir must be a folder name, or false to write no files');
-  if (!(Number.isInteger(c.maxLines) && c.maxLines > 0)) throw new Error('maxLines must be a positive whole number');
-  if (!Array.isArray(c.annotationTypes) || !c.annotationTypes.every((t) => typeof t === 'string' && t)) {
+  const timeout = positive(o.timeout, 'timeout');
+  const totalTimeout = positive(o.totalTimeout, 'totalTimeout');
+  const { cacheTtl, outputDir, maxLines, annotationTypes, includeTitles, failOnBudget } = o;
+  if (!(typeof cacheTtl === 'number' && cacheTtl >= 0)) throw new Error('cacheTtl must be a number of milliseconds, 0 to turn the cache off');
+  if (typeof outputDir !== 'string' && outputDir !== false) throw new Error('outputDir must be a folder name, or false to write no files');
+  if (!(typeof maxLines === 'number' && Number.isInteger(maxLines) && maxLines > 0)) throw new Error('maxLines must be a positive whole number');
+  if (!Array.isArray(annotationTypes) || !annotationTypes.every((t) => typeof t === 'string' && t)) {
     throw new Error('annotationTypes must be an array of annotation type names');
   }
-  if (c.includeTitles !== undefined && typeof c.includeTitles !== 'boolean') throw new Error('includeTitles must be true or false');
-  if (typeof c.failOnBudget !== 'boolean') throw new Error('failOnBudget must be true or false');
-  c.jiraApiVersion = checkApiVersion(c.jiraApiVersion);
+  if (includeTitles !== undefined && typeof includeTitles !== 'boolean') throw new Error('includeTitles must be true or false');
+  if (typeof failOnBudget !== 'boolean') throw new Error('failOnBudget must be true or false');
+  const jiraApiVersion = checkApiVersion(o.jiraApiVersion);
 
-  c.keys = keyContext({
-    projects: c.projects,
-    ignorePrefixes: c.ignorePrefixes,
-    githubRepo: c.githubRepo,
+  // keyContext and the normalisers below check their own inputs and throw.
+  const projects = o.projects as string[] | undefined;
+  const ignorePrefixes = o.ignorePrefixes as string[] | undefined;
+  const keys = keyContext({
+    projects,
+    ignorePrefixes,
+    githubRepo: o.githubRepo as string | undefined,
     githubRepoFromEnv: env.GITHUB_REPOSITORY,
     githubHost: options.githubHost || githubHostFrom(env),
   });
-  c.githubRepo = c.keys.githubRepo;
-  c.linearTeams = prefixSet(c.linearTeams, 'linearTeams');
-  c.jiraProjects = prefixSet(c.jiraProjects, 'jiraProjects');
-  c.doneStatusSets = normaliseDoneStatuses(c.doneStatuses);
-  c.notFixedSet = normaliseNotFixed(c.notFixedResolutions);
-  c.cwd = options.cwd || process.cwd();
-  if (c.cacheFile === undefined) c.cacheFile = defaultCacheFile(c.cwd);
-  return c as Config;
+  const cwd = options.cwd || process.cwd();
+  const doneStatuses = o.doneStatuses as Options['doneStatuses'];
+  const notFixedResolutions = o.notFixedResolutions as string[] | undefined;
+  return {
+    failOn: new Set(failOn as FailOn[]),
+    allowUntracked,
+    failOnLookupError: o.failOnLookupError as boolean,
+    failOnBudget,
+    projects,
+    ignorePrefixes,
+    linearTeams: prefixSet(o.linearTeams, 'linearTeams'),
+    jiraProjects: prefixSet(o.jiraProjects, 'jiraProjects'),
+    githubRepo: keys.githubRepo,
+    githubHost: options.githubHost,
+    doneStatuses,
+    notFixedResolutions,
+    jiraApiVersion,
+    annotationTypes: annotationTypes as string[],
+    timeout,
+    totalTimeout,
+    outputDir,
+    cacheFile: o.cacheFile === undefined ? defaultCacheFile(cwd) : o.cacheFile as string,
+    cacheTtl,
+    stepSummary: o.stepSummary as boolean,
+    includeTitles,
+    scanSources: o.scanSources as boolean,
+    maxLines,
+    keys,
+    doneStatusSets: normaliseDoneStatuses(doneStatuses),
+    notFixedSet: normaliseNotFixed(notFixedResolutions),
+    cwd,
+  };
 }

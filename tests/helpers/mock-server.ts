@@ -1,7 +1,7 @@
 import http = require('node:http');
 import type test = require('node:test');
 
-export interface MockRequest {
+interface MockRequest {
   method: string | undefined;
   path: string;
   query: URLSearchParams;
@@ -16,7 +16,7 @@ export interface MockAnswer {
   delay?: number;
 }
 
-export interface Mock {
+interface Mock {
   url: string;
   requests: MockRequest[];
   close(): Promise<void>;

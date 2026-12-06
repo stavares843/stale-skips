@@ -1,10 +1,11 @@
 import { mask } from './mask';
 import type { Env, ErrorKind } from './types';
+import { errorCode, errorMessage } from './errors';
 
 /** Why a lookup did not produce a status; kind is one of Issue['error']['kind']. */
 export class LookupError extends Error {
-  declare kind: ErrorKind;
-  declare status: number | undefined;
+  kind: ErrorKind;
+  status: number | undefined;
 
   // env is the one the providers were created with, so an injected env is masked too.
   constructor(kind: ErrorKind, message: string, { status, env = process.env }: { status?: number; env?: Env } = {}) {
@@ -27,8 +28,8 @@ export interface RequestOptions {
 export interface HttpResponse {
   status: number;
   headers: { get(name: string): string | null };
-  /** Parsed JSON body: null when empty, undefined when not JSON. Untyped provider data. */
-  data: any;
+  /** Parsed JSON body: null when empty, undefined when not JSON. Each provider narrows it. */
+  data: unknown;
   text: string;
 }
 
@@ -55,14 +56,15 @@ export async function request(
   try {
     res = await fetch(url, init);
     text = await res.text();
-  } catch (err: any) {
+  } catch (err: unknown) {
     if (controller.signal.aborted) throw new LookupError('timeout', `${label}: no answer within ${timeout}ms`, { env });
-    const detail = err && err.cause ? `${err.message} (${err.cause.code || err.cause.message})` : String(err && err.message);
+    const cause = err instanceof Error ? err.cause : undefined;
+    const detail = cause ? `${errorMessage(err)} (${errorCode(cause) || errorMessage(cause)})` : errorMessage(err);
     throw new LookupError('network', `${label}: ${detail}`, { env });
   } finally {
     clearTimeout(timer);
   }
-  let data: any;
+  let data: unknown;
   try {
     data = text ? JSON.parse(text) : null;
   } catch {

@@ -149,3 +149,14 @@ test('an entry from the future is not trusted, and expired entries are dropped o
   const past = new Cache({ file, ttl: 60_000, now: () => now - 1000 });
   assert.equal(past.get('s', 'new'), undefined, 'written after "now": a clock went backwards');
 });
+
+test('an entry that is not shaped like a provider answer is not returned', (t) => {
+  const file = tmpFile(t);
+  const c = new Cache({ file, ttl: 60_000 });
+  c.set('s', 'no-status', { done: true });
+  c.set('s', 'not-object', 'Done');
+  c.set('s', 'ok', { status: 'Open' });
+  assert.equal(c.get('s', 'no-status'), undefined);
+  assert.equal(c.get('s', 'not-object'), undefined);
+  assert.deepEqual(c.get('s', 'ok'), { status: 'Open' });
+});

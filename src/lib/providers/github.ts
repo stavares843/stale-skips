@@ -1,9 +1,11 @@
 import { LookupError, httpError } from '../http';
 import { closed, makeJudge } from '../provider';
-import type { Provider, ProviderOptions } from '../provider';
-import type { Env } from '../types';
+import type { Provider, ProviderOptions, RawIssue } from '../provider';
+import type { RequestFn } from '../http';
+import { isObject } from '../errors';
+import type { Env, IssueRef } from '../types';
 
-export const DEFAULT_API = 'https://api.github.com';
+const DEFAULT_API = 'https://api.github.com';
 
 // Closed as completed or merged is a fix; not_planned, duplicate or closed unmerged is not.
 const NOT_FIXED_REASONS = new Set(['not_planned', 'duplicate']);
@@ -26,10 +28,8 @@ export function create(env: Env, options: ProviderOptions = {}): Provider {
     'User-Agent': 'stale-skips',
   };
   if (env.GITHUB_TOKEN) headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
-  const provider: Provider = { name: 'github', label: 'GitHub', configured: true, identity: api, webHost };
-  provider.urlFor = (ref) => (ref.repo ? `https://${ref.host || webHost}/${ref.repo}/issues/${ref.number}` : undefined);
-  provider.judge = judge;
-  provider.lookup = async (ref, { request }) => {
+  const urlFor = (ref: IssueRef): string | undefined => (ref.repo ? `https://${ref.host || webHost}/${ref.repo}/issues/${ref.number}` : undefined);
+  const lookup = async (ref: IssueRef, { request }: { request: RequestFn }): Promise<RawIssue> => {
     if (!ref.repo) {
       throw new LookupError('invalid', `#${ref.number}: no repository; write owner/repo#${ref.number}, set githubRepo, or run where GITHUB_REPOSITORY is set`, { env });
     }
@@ -38,25 +38,25 @@ export function create(env: Env, options: ProviderOptions = {}): Provider {
       throw new LookupError('other_host', `${label}: on ${ref.host}, but the GitHub API in use answers for ${webHost}`, { env });
     }
     const res = await request(`${api}/repos/${ref.repo}/issues/${ref.number}`, { headers, label });
+    const issue = isObject(res.data) ? res.data : {};
     if (res.status !== 200) {
       // 429, or 403 with an exhausted quota, retry-after or a secondary limit: the whole API refuses.
       const remaining = res.headers && res.headers.get('x-ratelimit-remaining');
       const retryAfter = res.headers && res.headers.get('retry-after');
-      const message = res.data && typeof res.data.message === 'string' ? res.data.message : '';
+      const message = typeof issue.message === 'string' ? issue.message : '';
       if (res.status === 429 || (res.status === 403 && (remaining === '0' || retryAfter || /secondary rate limit/i.test(message)))) {
         throw new LookupError('http', `${label}: rate limited (HTTP ${res.status})`, { status: 429, env });
       }
-      throw httpError(label, res, res.data && res.data.message, env);
+      throw httpError(label, res, issue.message, env);
     }
-    const issue = res.data || {};
-    const pr = issue.pull_request && typeof issue.pull_request === 'object' ? issue.pull_request : undefined;
+    const pr = isObject(issue.pull_request) ? issue.pull_request : undefined;
     return {
       status: String(issue.state || 'unknown'),
       stateReason: issue.state_reason ? String(issue.state_reason) : undefined,
       ...(pr ? { pullRequest: true, merged: Boolean(pr.merged_at) } : {}),
       title: issue.title ? String(issue.title) : undefined,
-      url: issue.html_url ? String(issue.html_url) : provider.urlFor!(ref),
+      url: issue.html_url ? String(issue.html_url) : urlFor(ref),
     };
   };
-  return provider;
+  return { name: 'github', label: 'GitHub', configured: true, identity: api, urlFor, judge, lookup };
 }

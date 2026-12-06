@@ -2,7 +2,7 @@ import { extractRefs, refsFromTag, addRef, providerHint, withHint } from './keys
 import { displayPath } from './paths';
 import type { Config, Entry, MarkerKind, Mode, RawRef } from './types';
 
-export const MARKERS = ['skip', 'fixme', 'fail'];
+const MARKERS = ['skip', 'fixme', 'fail'];
 
 interface Location {
   file: string;

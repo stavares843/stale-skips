@@ -166,7 +166,7 @@ export type DoneStatusSets = Partial<Record<ProviderName, Set<string>>>;
 /** Options after resolveOptions: checked, with defaults filled in. */
 export interface Config {
   failOn: Set<FailOn>;
-  allowUntracked: { count: number; globs: RegExp[]; patterns?: string[] };
+  allowUntracked: { count: number; globs: RegExp[] };
   failOnLookupError: boolean;
   failOnBudget: boolean;
   projects?: string[];

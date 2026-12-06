@@ -54,16 +54,32 @@ export interface ProviderOptions {
   keys?: Partial<KeyContext>;
 }
 
-export interface Provider {
+interface ProviderBase {
   name: ProviderName;
   label: string;
-  configured: boolean;
   /** Jira only: JIRA_BASE_URL is set, so the user means Jira, configured or not. */
   present?: boolean;
-  missing?: string;
-  identity?: string;
-  webHost?: string;
-  urlFor?: (ref: IssueRef) => string | undefined;
-  judge?: (raw: RawIssue, options?: JudgeOptions) => Judged;
-  lookup?: (ref: IssueRef, context: { request: RequestFn }) => Promise<RawIssue>;
 }
+
+/** A provider that can look issues up. */
+export interface ConfiguredProvider extends ProviderBase {
+  configured: true;
+  missing?: undefined;
+  /** What the cache keys answers by: the site, never a credential. */
+  identity: string;
+  urlFor?: (ref: IssueRef) => string | undefined;
+  judge: (raw: RawIssue, options?: JudgeOptions) => Judged;
+  lookup: (ref: IssueRef, context: { request: RequestFn }) => Promise<RawIssue>;
+}
+
+/** A provider missing its settings; missing says which. */
+export interface UnconfiguredProvider extends ProviderBase {
+  configured: false;
+  missing: string;
+  identity?: undefined;
+  urlFor?: undefined;
+  judge?: undefined;
+  lookup?: undefined;
+}
+
+export type Provider = ConfiguredProvider | UnconfiguredProvider;

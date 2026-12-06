@@ -2,15 +2,16 @@ import fs = require('node:fs');
 import path = require('node:path');
 import { formatText, formatMarkdown, formatJson, withoutTitles } from './format';
 import type { Config, Env, Report } from './types';
+import { errorMessage } from './errors';
 
 /** A shard gets its own file names, so shards do not overwrite each other. */
-export function fileNames(report: Report): { json: string; markdown: string } {
+function fileNames(report: Report): { json: string; markdown: string } {
   const suffix = report.shard ? `-shard-${report.shard.current}-of-${report.shard.total}` : '';
   return { json: `stale-skips${suffix}.json`, markdown: `stale-skips${suffix}.md` };
 }
 
 /** A public repository's step summaries can be read by anyone, so titles stay out of them by default. */
-export function isPublicRepository(env: Env): boolean {
+function isPublicRepository(env: Env): boolean {
   if (!env.GITHUB_EVENT_PATH) return false;
   try {
     const event = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
@@ -48,8 +49,8 @@ export function writeReports(
       try {
         writeFile(file, text);
         written.push(file);
-      } catch (err: any) {
-        problems.push(`could not write ${file}: ${err.message}`);
+      } catch (err: unknown) {
+        problems.push(`could not write ${file}: ${errorMessage(err)}`);
       }
     }
   }
@@ -59,8 +60,8 @@ export function writeReports(
     try {
       fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `${summary}\n`);
       written.push(env.GITHUB_STEP_SUMMARY);
-    } catch (err: any) {
-      problems.push(`could not append to GITHUB_STEP_SUMMARY: ${err.message}`);
+    } catch (err: unknown) {
+      problems.push(`could not append to GITHUB_STEP_SUMMARY: ${errorMessage(err)}`);
     }
   }
   return { written, problems };
@@ -89,8 +90,8 @@ export function emit(fullReport: Report, config: Config, { args = {}, env, cwd, 
     if (typeof value !== 'string') continue;
     try {
       writeFile(path.resolve(cwd, value), render());
-    } catch (err: any) {
-      warn(`${flag}: could not write ${value}: ${err.message}`);
+    } catch (err: unknown) {
+      warn(`${flag}: could not write ${value}: ${errorMessage(err)}`);
     }
   }
   const { problems } = writeReports(fullReport, config, { env, cwd });

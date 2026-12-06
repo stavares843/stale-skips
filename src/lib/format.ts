@@ -1,8 +1,8 @@
 import { mask } from './mask';
 import type { Bucket, Env, Issue, MarkedTest, Report } from './types';
 
-export const ORDER: Bucket[] = ['stale', 'resolved_not_fixed', 'unknown', 'untracked', 'blocked'];
-export const HEADINGS: Record<Bucket, string> = {
+const ORDER: Bucket[] = ['stale', 'resolved_not_fixed', 'unknown', 'untracked', 'blocked'];
+const HEADINGS: Record<Bucket, string> = {
   stale: 'STALE: the blocking issue is resolved, turn these back on',
   resolved_not_fixed: 'RESOLVED_NOT_FIXED: the issue was closed without a fix, needs a decision',
   unknown: 'UNKNOWN: the issue could not be checked',
@@ -14,7 +14,7 @@ export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-export function issueState(issue: Issue | undefined): string {
+function issueState(issue: Issue | undefined): string {
   if (!issue) return 'not looked up';
   if (issue.found) {
     const res = issue.resolution && issue.resolution.toLowerCase() !== String(issue.status).toLowerCase() ? ` (${issue.resolution})` : '';
@@ -46,13 +46,13 @@ function countsLine(report: Report): string {
     + `${plural(report.issues.length, 'issue')} checked${cached ? ` (${cached} from cache)` : ''}`;
 }
 
-export function sortTests(tests: MarkedTest[]): MarkedTest[] {
+function sortTests(tests: MarkedTest[]): MarkedTest[] {
   return [...tests].sort((a, b) => ORDER.indexOf(a.bucket) - ORDER.indexOf(b.bucket)
     || String(a.file).localeCompare(String(b.file)) || (a.line || 0) - (b.line || 0));
 }
 
 /** The modes and context of a report, in one line. */
-export function describeRun(report: Report): string {
+function describeRun(report: Report): string {
   const bits: string[] = [];
   if (report.mode === 'list') bits.push('list mode');
   if (report.mode === 'scan') bits.push('static scan');
@@ -66,7 +66,7 @@ export function withoutTitles(report: Report): Report {
 }
 
 /** The issues the time budget left unchecked, in one line. */
-export function budgetLine(budget: NonNullable<Report['budget']>): string {
+function budgetLine(budget: NonNullable<Report['budget']>): string {
   const shown = budget.starved.slice(0, 20).join(', ');
   const more = budget.starved.length > 20 ? ` and ${budget.starved.length - 20} more` : '';
   return `BUDGET: ${plural(budget.starved.length, 'issue')} not checked, the total time budget of ${budget.totalTimeout} ms ran out: ${shown}${more}. `

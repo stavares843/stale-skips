@@ -5,6 +5,7 @@ import { globToRegExp, hasGlobChars } from './glob';
 import { displayPath } from './paths';
 import { DEFAULTS } from './options';
 import type { Config, Entry, MarkerKind, RawRef } from './types';
+import { errorCode } from './errors';
 
 // Not a parser: a small tokenizer that knows strings, templates, comments and
 // regexes well enough to find calls in any test framework's files without running them.
@@ -14,7 +15,6 @@ export interface Token {
   value: string;
   start: number;
   end: number;
-  dynamic?: boolean;
 }
 
 interface Comment {
@@ -30,8 +30,6 @@ interface Span {
 
 interface CalleeInfo {
   marker?: MarkerKind;
-  form?: string;
-  framework?: string;
   hook?: boolean;
   context?: 'describe' | 'test';
   chained?: boolean;
@@ -168,24 +166,22 @@ export function tokenize(src: string, { jsx = true }: { jsx?: boolean } = {}): {
     return { ok: false, end: start + 1 };
   }
 
-  function readTemplate(start: number): { value: string; end: number; dynamic: boolean } {
+  function readTemplate(start: number): { value: string; end: number } {
     let pos = start + 1;
-    let dynamic = false;
     while (pos < n) {
       const c = src[pos];
       if (c === '\\') {
         pos += 2;
         continue;
       }
-      if (c === '`') return { value: src.slice(start + 1, pos), end: pos + 1, dynamic };
+      if (c === '`') return { value: src.slice(start + 1, pos), end: pos + 1 };
       if (c === '$' && src[pos + 1] === '{') {
-        dynamic = true;
         pos = skipTemplateExpression(pos + 2);
         continue;
       }
       pos++;
     }
-    return { value: src.slice(start + 1), end: n, dynamic };
+    return { value: src.slice(start + 1), end: n };
   }
 
   // A JSX tag starting at pos, or undefined when it is not one.
@@ -288,7 +284,7 @@ export function tokenize(src: string, { jsx = true }: { jsx?: boolean } = {}): {
     }
     if (c === '`') {
       const t = readTemplate(i);
-      tokens.push({ type: 'tpl', value: t.value, dynamic: t.dynamic, start: i, end: t.end });
+      tokens.push({ type: 'tpl', value: t.value, start: i, end: t.end });
       i = t.end;
       continue;
     }
@@ -488,7 +484,7 @@ function titleTagText(title: string | undefined): RefText[] {
 /** Classify a call by its callee. Returns undefined for calls of no interest. */
 function classifyCallee(parts: string[]): CalleeInfo | undefined {
   const root = parts[0];
-  if (root === 'this' && parts.length === 2 && parts[1] === 'skip') return { marker: 'skip', form: 'modifier', framework: 'mocha' };
+  if (root === 'this' && parts.length === 2 && parts[1] === 'skip') return { marker: 'skip' };
   if (!ROOTS.has(root)) return undefined;
   const rest = parts.slice(1);
   if (!rest.every((p) => MODIFIERS.has(p))) {
@@ -772,7 +768,7 @@ export function scanSource(src: string, file: string, config: Pick<Config, 'keys
   return entries;
 }
 
-export const TEST_FILE = /(^|[/.])(spec|test|tests|cy)\.[cm]?[jt]sx?$|(^|\/)__tests__\/.*\.[cm]?[jt]sx?$/;
+const TEST_FILE = /(^|[/.])(spec|test|tests|cy)\.[cm]?[jt]sx?$|(^|\/)__tests__\/.*\.[cm]?[jt]sx?$/;
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.next', 'out', 'playwright-report', 'test-results', 'blob-report', '.cache']);
 
@@ -799,7 +795,7 @@ export function findFiles(patterns: string[], cwd: string): string[] {
     if (hasGlobChars(p)) {
       // The pattern goes through the same path form as the files it is matched against.
       const re = globToRegExp(rel(path.resolve(cwd, p)));
-      const base = p.split('/').filter((seg, i, all) => !all.slice(0, i + 1).some(hasGlobChars)).join('/') || '.';
+      const base = p.split('/').filter((_, i, all) => !all.slice(0, i + 1).some(hasGlobChars)).join('/') || '.';
       walk(path.resolve(cwd, base), (f) => {
         if (SOURCE_FILE.test(f) && re.test(rel(f))) found.add(f);
       });
@@ -827,8 +823,8 @@ export function scanFiles(files: string[], config: Parameters<typeof scanSource>
     let src: string;
     try {
       src = fs.readFileSync(f, 'utf8');
-    } catch (err: any) {
-      if (err.code === 'ENOENT') continue;
+    } catch (err: unknown) {
+      if (errorCode(err) === 'ENOENT') continue;
       throw err;
     }
     out.push(...scanSource(src, displayPath(cwd, f), config));

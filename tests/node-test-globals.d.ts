@@ -15,22 +15,17 @@ declare namespace Buffer {
 
 declare module 'node:test' {
   function test(name: string, fn: test.Fn): Promise<void>;
-  function test(name: string, options: { skip?: boolean | string; timeout?: number }, fn: test.Fn): Promise<void>;
+  function test(name: string, options: { timeout?: number }, fn: test.Fn): Promise<void>;
   namespace test {
     interface TestContext {
-      title: string;
       after(fn: () => unknown): void;
       mock: {
-        method<T extends object, K extends keyof T>(object: T, name: K, implementation?: (...args: any[]) => unknown): { mock: { calls: { arguments: any[] }[]; callCount(): number } };
-        timers: { enable(options?: { apis?: string[]; now?: number }): void; tick(ms: number): void };
+        method<T extends object, K extends keyof T>(object: T, name: K, implementation?: (...args: any[]) => unknown): unknown;
       };
     }
     type Fn = (t: TestContext) => unknown;
     function before(fn: () => unknown): void;
     function after(fn: () => unknown): void;
-    function beforeEach(fn: () => unknown): void;
-    function afterEach(fn: () => unknown): void;
-    function describe(name: string, fn: () => unknown): Promise<void>;
   }
   export = test;
 }
@@ -38,12 +33,10 @@ declare module 'node:test' {
 declare module 'node:assert/strict' {
   type Expected = RegExp | ((err: any) => boolean) | Error | object;
   interface Assert {
-    (value: unknown, message?: string | Error): asserts value;
     ok(value: unknown, message?: string | Error): asserts value;
     equal<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
     notEqual(actual: unknown, expected: unknown, message?: string | Error): void;
     deepEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
-    notDeepEqual(actual: unknown, expected: unknown, message?: string | Error): void;
     match(value: unknown, regexp: RegExp, message?: string | Error): void;
     doesNotMatch(value: unknown, regexp: RegExp, message?: string | Error): void;
     throws(fn: () => unknown, expected?: Expected, message?: string | Error): void;

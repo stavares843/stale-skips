@@ -1,7 +1,7 @@
 import path = require('node:path');
 import type StaleSkipsReporter = require('../../dist/lib');
 
-export const ROOT = path.join(__dirname, '..', '..', 'tests', 'fake-project');
+const ROOT = path.join(__dirname, '..', '..', 'tests', 'fake-project');
 
 interface Annotation {
   type: string;

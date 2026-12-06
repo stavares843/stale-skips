@@ -10,6 +10,7 @@ import { scanFiles as scanFilesFn, findFiles as findFilesFn, scanSource as scanS
 import type { ScanEntry } from './scan';
 import { writeReports as writeReportsFn, forOutput } from './outputs';
 import type * as T from './types';
+import { errorMessage, errorStack } from './errors';
 
 const NAME = 'stale-skips';
 const PLAYWRIGHT_OPTIONS = new Set(['configDir', 'onlyFailures', 'outputFile', 'outputFolder']);
@@ -20,15 +21,15 @@ const PLAYWRIGHT_OPTIONS = new Set(['configDir', 'onlyFailures', 'outputFile', '
  * Typed structurally, so the published types need no Playwright.
  */
 class StaleSkipsReporter {
-  declare options: T.Options;
-  declare config: T.Config;
-  declare playwrightConfig: PwConfig | undefined;
-  declare suite: PwSuite | undefined;
+  options: T.Options;
+  config: T.Config;
+  playwrightConfig: PwConfig | undefined = undefined;
+  suite: PwSuite | undefined = undefined;
   /** The report of the last run, after onEnd. */
-  declare report?: T.Report;
+  report: T.Report | undefined = undefined;
 
-  declare static default: typeof StaleSkipsReporter;
-  declare static StaleSkipsReporter: typeof StaleSkipsReporter;
+  static default: typeof StaleSkipsReporter = StaleSkipsReporter;
+  static StaleSkipsReporter: typeof StaleSkipsReporter = StaleSkipsReporter;
 
   constructor(options: T.Options = {}) {
     // Playwright adds configDir, onlyFailures and "_" names of its own; any other unknown
@@ -68,8 +69,8 @@ class StaleSkipsReporter {
     const files = [...new Set(this.suite!.allTests().map((t) => t.location && t.location.file).filter((f): f is string => Boolean(f)))];
     try {
       return scanFilesFn(files, this.config, rootDir);
-    } catch (err: any) {
-      this.warn(`could not read the test files: ${err.message}`);
+    } catch (err: unknown) {
+      this.warn(`could not read the test files: ${errorMessage(err)}`);
       return undefined;
     }
   }
@@ -140,8 +141,8 @@ class StaleSkipsReporter {
     try {
       const entries = await this.collect(mode);
       report = await analyzeFn(entries, this.config, { mode, shard });
-    } catch (err: any) {
-      this.warn(`could not check skipped tests: ${err && err.stack ? err.stack : err}`);
+    } catch (err: unknown) {
+      this.warn(`could not check skipped tests: ${errorStack(err)}`);
       return this.config.failOnLookupError ? { status: 'failed' } : undefined;
     }
     this.report = report;

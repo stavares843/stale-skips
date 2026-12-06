@@ -5,8 +5,9 @@ import { analyze } from '../lib/analyze';
 import { mask } from '../lib/mask';
 import outputs = require('../lib/outputs');
 import type { Config, Env, Options } from '../lib/types';
+import { errorMessage, errorStack } from '../lib/errors';
 
-export const HELP = `Usage: stale-skips [paths or globs...] [options]
+const HELP = `Usage: stale-skips [paths or globs...] [options]
 
 Find skipped, fixme and fail-marked tests by reading the test files, look up
 the issue each one names, and report which skips are stale. Works on
@@ -75,7 +76,7 @@ function splitList(v: string): string[] {
   return v.split(',').map((s) => s.trim()).filter(Boolean);
 }
 
-export interface Args {
+interface Args {
   paths: string[];
   options: Options;
   json: string | true | undefined;
@@ -84,7 +85,7 @@ export interface Args {
   version: boolean;
 }
 
-export function parseArgs(argv: string[]): Args {
+function parseArgs(argv: string[]): Args {
   // The CLI writes files only when asked to.
   const options: Options & Record<string, unknown> = { outputDir: false };
   const out: Args = { paths: [], options, json: undefined, markdown: undefined, help: false, version: false };
@@ -162,15 +163,15 @@ export async function main(
       return 0;
     }
     config = resolveOptions({ ...args.options, cwd }, env);
-  } catch (err: any) {
-    return fail(err.message, err instanceof UsageError);
+  } catch (err: unknown) {
+    return fail(errorMessage(err), err instanceof UsageError);
   }
 
   let files: string[];
   try {
     files = findFiles(args.paths, cwd);
-  } catch (err: any) {
-    return fail(err.message, false);
+  } catch (err: unknown) {
+    return fail(errorMessage(err), false);
   }
   const entries = scanFiles(files, config, cwd);
   const report = await analyze(entries, config, { env, mode: 'scan' });
@@ -190,8 +191,8 @@ export async function main(
 if (require.main === module) {
   main(process.argv.slice(2)).then((code) => {
     process.exitCode = code;
-  }, (err: any) => {
-    process.stderr.write(`stale-skips: ${mask(err && err.stack ? err.stack : String(err))}\n`);
+  }, (err: unknown) => {
+    process.stderr.write(`stale-skips: ${mask(errorStack(err))}\n`);
     process.exitCode = 2;
   });
 }

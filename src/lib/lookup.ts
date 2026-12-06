@@ -8,8 +8,9 @@ import { mask } from './mask';
 import type { Cache } from './cache';
 import type { Provider, ProviderOptions, RawIssue } from './provider';
 import type { DoneStatusSets, Env, Issue, IssueRef, ProviderName } from './types';
+import { errorMessage } from './errors';
 
-export const PROVIDERS: Record<ProviderName, { create(env: Env, options?: ProviderOptions): Provider }> = { jira, linear, github };
+const PROVIDERS: Record<ProviderName, { create(env: Env, options?: ProviderOptions): Provider }> = { jira, linear, github };
 const CONCURRENCY = 4;
 
 export type Providers = Record<ProviderName, Provider>;
@@ -18,12 +19,8 @@ export type Providers = Record<ProviderName, Provider>;
  * Stops calls to a provider after the first sign it is down (network, timeout,
  * 5xx, rate limit), so an outage costs one timeout, not one per issue.
  */
-export class Breaker {
-  declare reason: string | undefined;
-
-  constructor() {
-    this.reason = undefined;
-  }
+class Breaker {
+  reason: string | undefined = undefined;
 
   trip(reason: string): void {
     if (!this.reason) this.reason = reason;
@@ -39,7 +36,7 @@ export class Breaker {
 }
 
 /** A request function that honours a breaker, a per-request timeout and a deadline. */
-export function guardedRequest({ breaker, timeout, deadline, providerLabel, env = process.env }: {
+function guardedRequest({ breaker, timeout, deadline, providerLabel, env = process.env }: {
   breaker: Breaker;
   timeout: number;
   deadline: number;
@@ -58,9 +55,9 @@ export function guardedRequest({ breaker, timeout, deadline, providerLabel, env 
       const res = await request(url, { ...init, env, timeout: byBudget ? remaining : timeout });
       if (res.status >= 500 || res.status === 429) breaker.trip(`${label}: HTTP ${res.status}`);
       return res;
-    } catch (err: any) {
+    } catch (err: unknown) {
       // Any other failure reaches lookupAll, which is where the breaker considers it.
-      if (err.kind === 'timeout' && byBudget) throw new LookupError('budget', `${label}: the total time budget ran out while waiting`, { env });
+      if (err instanceof LookupError && err.kind === 'timeout' && byBudget) throw new LookupError('budget', `${label}: the total time budget ran out while waiting`, { env });
       throw err;
     }
   };
@@ -156,63 +153,62 @@ export async function lookupAll(refs: IssueRef[], {
 }): Promise<Map<string, Issue>> {
   const deadline = Date.now() + totalTimeout;
   const breakers: Partial<Record<ProviderName, Breaker>> = {};
+  // A record per unique reference, in first-seen order; lookups fill them in.
   const results = new Map<string, Issue>();
-  const unique: IssueRef[] = [];
+  const unique: [IssueRef, Issue][] = [];
   for (const ref of refs) {
     const id = refId(ref);
-    if (!results.has(id)) {
-      results.set(id, undefined as unknown as Issue);
-      unique.push(ref);
-    }
+    if (results.has(id)) continue;
+    const name = ref.provider as ProviderName;
+    const record: Issue = { id, label: refLabel(ref), provider: name, providerLabel: providers[name] ? providers[name].label : name, found: false };
+    results.set(id, record);
+    unique.push([ref, record]);
   }
 
-  const lookupOne = async (ref: IssueRef): Promise<void> => {
-    const id = refId(ref);
-    const name = ref.provider as ProviderName;
+  const lookupOne = async ([ref, record]: [IssueRef, Issue]): Promise<void> => {
+    const name = record.provider;
     const provider: Provider | undefined = providers[name];
-    const record: Issue = { id, label: refLabel(ref), provider: name, providerLabel: provider ? provider.label : name, found: false };
-    results.set(id, record);
     if (!provider || !provider.configured) {
       record.error = { kind: 'not_configured', message: `${record.providerLabel} is not configured: ${provider ? provider.missing : 'unknown provider'}` };
-      if (provider && provider.urlFor) record.url = provider.urlFor(ref);
       return;
     }
     if (provider.urlFor) record.url = provider.urlFor(ref);
     const settle = (raw: RawIssue, cached: boolean): void => {
-      const judged = provider.judge!(raw, { doneStatuses: doneStatuses[name], notFixedResolutions });
+      const judged = provider.judge(raw, { doneStatuses: doneStatuses[name], notFixedResolutions });
       record.status = raw.status;
       if (raw.title !== undefined) record.title = raw.title;
       if (raw.url !== undefined) record.url = raw.url;
       Object.assign(record, judged, { found: true, cached });
       if (record.resolution === undefined) delete record.resolution;
     };
-    const hit = cache && cache.get(provider.identity, id);
+    const hit = cache && cache.get(provider.identity, record.id);
     if (hit) {
       settle(hit, true);
       return;
     }
-    breakers[name] = breakers[name] || new Breaker();
+    const breaker = breakers[name] ??= new Breaker();
     try {
-      const raw = await provider.lookup!(ref, {
-        request: guardedRequest({ breaker: breakers[name]!, timeout, deadline, providerLabel: provider.label, env }),
+      const raw = await provider.lookup(ref, {
+        request: guardedRequest({ breaker, timeout, deadline, providerLabel: provider.label, env }),
       });
       settle(raw, false);
-      if (cache) cache.set(provider.identity, id, raw);
-    } catch (err: any) {
+      if (cache) cache.set(provider.identity, record.id, raw);
+    } catch (err: unknown) {
       if (!(err instanceof LookupError)) {
-        record.error = { kind: 'http', message: mask(`${record.label}: ${err && err.message}`, env) };
+        record.error = { kind: 'http', message: mask(`${record.label}: ${errorMessage(err)}`, env) };
       } else {
-        breakers[name]!.consider(err);
+        breaker.consider(err);
         record.error = { kind: err.kind, message: mask(err.message, env) };
       }
     }
   };
 
   // A pool per provider, so a slow tracker cannot use up a fast one's slots; they share the deadline.
-  const byProvider = new Map<string | undefined, IssueRef[]>();
-  for (const ref of unique) {
-    if (!byProvider.has(ref.provider)) byProvider.set(ref.provider, []);
-    byProvider.get(ref.provider)!.push(ref);
+  const byProvider = new Map<string | undefined, [IssueRef, Issue][]>();
+  for (const item of unique) {
+    const list = byProvider.get(item[0].provider) || [];
+    list.push(item);
+    byProvider.set(item[0].provider, list);
   }
   await Promise.all([...byProvider.values()].map((list) => pool(list, CONCURRENCY, lookupOne)));
   return results;

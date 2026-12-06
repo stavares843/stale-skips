@@ -10,8 +10,6 @@ import { writeReports } from './outputs';
 import { mask } from './mask';
 
 Object.assign(StaleSkipsReporter, {
-  default: StaleSkipsReporter,
-  StaleSkipsReporter,
   analyze,
   extractRefs,
   resolveOptions,

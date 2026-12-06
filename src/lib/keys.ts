@@ -2,7 +2,7 @@ import type { IssueRef, KeyContext, KeyOptions, RawRef } from './types';
 
 // Prefixes that look like keys in prose but are standards, encodings, versions,
 // browsers or platforms ("ISO-8601", "IOS-17"). A prefix in `projects` still wins.
-export const NOT_PROJECTS = new Set([
+const NOT_PROJECTS = new Set([
   'ISO', 'IEC', 'UTF', 'UCS', 'SHA', 'MD', 'CRC', 'BASE', 'AES', 'RSA', 'DES', 'ECDSA', 'HMAC',
   'RFC', 'CVE', 'CWE', 'GHSA', 'ES', 'ECMA', 'IEEE', 'ANSI', 'ASCII', 'EN', 'DIN', 'NIST',
   'HTTP', 'HTTPS', 'TLS', 'SSL', 'IPV', 'IP', 'TCP', 'UDP', 'MP', 'H', 'PEP', 'WCAG', 'ARIA',
@@ -19,14 +19,6 @@ const OWNER_REPO = /(?<![\w./#-])([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+)#(
 const BARE_NUMBER = /(?<![\w&/#])#([1-9]\d{0,6})(?![\w;])/g;
 const CONTEXT_NUMBER = /\b(?:issues?|fix(?:es|ed)?|close[sd]?|resolve[sd]?|blocked\s+by|see|gh)(?:\s*:)?\s+#([1-9]\d{0,6})(?!\w)/gi;
 const GH_KEY = /(?<![\w-])GH-([1-9]\d*)(?![\w])/g;
-
-export function hostOf(value: string): string | undefined {
-  try {
-    return new URL(value).hostname.toLowerCase();
-  } catch {
-    return undefined;
-  }
-}
 
 function trimUrl(url: string): string {
   // A sentence can end right after a URL.

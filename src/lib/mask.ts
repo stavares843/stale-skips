@@ -2,7 +2,7 @@
 import type { Env } from './types';
 
 // The variables that hold credentials. Their values never appear in output.
-export const SECRET_VARS = ['JIRA_API_TOKEN', 'JIRA_PAT', 'LINEAR_API_KEY', 'GITHUB_TOKEN'];
+const SECRET_VARS = ['JIRA_API_TOKEN', 'JIRA_PAT', 'LINEAR_API_KEY', 'GITHUB_TOKEN'];
 
 // Token shapes worth hiding even when they did not come from those variables.
 const TOKEN_SHAPES = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|lin_(?:api|oauth)_[A-Za-z0-9]{16,}|ATATT[A-Za-z0-9_=-]{16,})\b/g;

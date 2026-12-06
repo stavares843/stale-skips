@@ -1,7 +1,10 @@
 import { LookupError, httpError } from '../http';
 import { closed, makeJudge } from '../provider';
-import type { Provider, ProviderOptions } from '../provider';
+import type { Provider, ProviderOptions, RawIssue } from '../provider';
+import type { RequestFn } from '../http';
+import type { IssueRef } from '../types';
 import type { Env } from '../types';
+import { errorMessage, isObject } from '../errors';
 
 function isLocalHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
@@ -9,7 +12,7 @@ function isLocalHost(hostname: string): boolean {
 }
 
 /** JIRA_BASE_URL without a trailing slash. Messages never repeat the value: it can hold a secret. */
-export function checkBaseUrl(value: unknown): string {
+function checkBaseUrl(value: unknown): string {
   let url: URL;
   try {
     url = new URL(String(value).trim());
@@ -34,7 +37,7 @@ function credentials(env: Env): string | undefined {
   return undefined;
 }
 
-export const DEFAULT_NOT_FIXED = ["Won't Do", "Won't Fix", 'Duplicate', 'Cannot Reproduce', 'Incomplete', 'Declined', 'Rejected', 'Obsolete'];
+const DEFAULT_NOT_FIXED = ["Won't Do", "Won't Fix", 'Duplicate', 'Cannot Reproduce', 'Incomplete', 'Declined', 'Rejected', 'Obsolete'];
 
 // Resolved means status category 'done', what Jira itself shows green, whatever the status is called.
 export const judge = makeJudge((raw) => raw.category === 'done', (raw, { notFixedResolutions }) => {
@@ -52,48 +55,41 @@ export function checkApiVersion(value: unknown): 2 | 3 {
 
 /** Jira Cloud (email and API token) or Data Center (personal access token), REST v2 or v3. */
 export function create(env: Env, options: ProviderOptions = {}): Provider {
-  const provider: Provider = { name: 'jira', label: 'Jira', configured: false, present: Boolean(env.JIRA_BASE_URL) };
-  if (!env.JIRA_BASE_URL) {
-    provider.missing = 'set JIRA_BASE_URL, and JIRA_EMAIL with JIRA_API_TOKEN (Cloud) or JIRA_PAT (Data Center)';
-    return provider;
-  }
+  const base = { name: 'jira', label: 'Jira', present: Boolean(env.JIRA_BASE_URL) } as const;
+  const unconfigured = (missing: string): Provider => ({ ...base, configured: false, missing });
+  if (!env.JIRA_BASE_URL) return unconfigured('set JIRA_BASE_URL, and JIRA_EMAIL with JIRA_API_TOKEN (Cloud) or JIRA_PAT (Data Center)');
   let baseUrl: string;
   try {
     baseUrl = checkBaseUrl(env.JIRA_BASE_URL);
-  } catch (err: any) {
-    provider.missing = err.message;
-    return provider;
+  } catch (err: unknown) {
+    return unconfigured(errorMessage(err));
   }
   const authorization = credentials(env);
-  if (!authorization) {
-    provider.missing = 'set JIRA_EMAIL with JIRA_API_TOKEN (Cloud) or JIRA_PAT (Data Center)';
-    return provider;
-  }
+  if (!authorization) return unconfigured('set JIRA_EMAIL with JIRA_API_TOKEN (Cloud) or JIRA_PAT (Data Center)');
   const version = checkApiVersion(options.jiraApiVersion);
+  const urlFor = (ref: IssueRef): string => `${baseUrl}/browse/${ref.key}`;
 
-  provider.configured = true;
-  provider.identity = baseUrl;
-  provider.urlFor = (ref) => `${baseUrl}/browse/${ref.key}`;
-  provider.judge = judge;
-  provider.lookup = async (ref, { request }) => {
+  const lookup = async (ref: IssueRef, { request }: { request: RequestFn }): Promise<RawIssue> => {
     const label = `Jira ${ref.key}`;
     const res = await request(
       `${baseUrl}/rest/api/${version}/issue/${encodeURIComponent(ref.key as string)}?fields=status,resolution,summary`,
       { headers: { Authorization: authorization }, label },
     );
+    const data = isObject(res.data) ? res.data : {};
     if (res.status !== 200) {
-      const d = res.data && typeof res.data === 'object' ? [...(res.data.errorMessages || [])].join('; ') : '';
-      throw httpError(label, res, d, env);
+      throw httpError(label, res, Array.isArray(data.errorMessages) ? data.errorMessages.join('; ') : '', env);
     }
-    const fields = (res.data && res.data.fields) || {};
-    if (!fields.status) throw new LookupError('http', `${label}: the answer has no status field`, { env });
+    const fields = isObject(data.fields) ? data.fields : {};
+    const { status, resolution, summary } = fields;
+    if (!isObject(status)) throw new LookupError('http', `${label}: the answer has no status field`, { env });
+    const category = isObject(status.statusCategory) ? status.statusCategory.key : undefined;
     return {
-      status: String(fields.status.name),
-      category: fields.status.statusCategory && fields.status.statusCategory.key ? String(fields.status.statusCategory.key) : undefined,
-      resolution: fields.resolution && fields.resolution.name ? String(fields.resolution.name) : undefined,
-      title: fields.summary ? String(fields.summary) : undefined,
-      url: provider.urlFor!(ref),
+      status: String(status.name),
+      category: category ? String(category) : undefined,
+      resolution: isObject(resolution) && resolution.name ? String(resolution.name) : undefined,
+      title: summary ? String(summary) : undefined,
+      url: urlFor(ref),
     };
   };
-  return provider;
+  return { ...base, configured: true, identity: baseUrl, urlFor, judge, lookup };
 }

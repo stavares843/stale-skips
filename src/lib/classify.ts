@@ -1,8 +1,6 @@
 import { plural } from './format';
 import type { Bucket, Config, Counts } from './types';
 
-export const BUCKETS: Bucket[] = ['stale', 'resolved_not_fixed', 'blocked', 'untracked', 'unknown'];
-
 /** What classify reads of an issue record. */
 export interface IssueState {
   found: boolean;
@@ -12,7 +10,7 @@ export interface IssueState {
 }
 
 /** One open issue keeps a test blocked: the skip still has a reason. */
-export function bucketFor(test: { refs: string[] }, issues: Map<string, IssueState | undefined>): Bucket {
+function bucketFor(test: { refs: string[] }, issues: Map<string, IssueState | undefined>): Bucket {
   if (!test.refs.length) return 'untracked';
   const records = test.refs.map((id) => issues.get(id));
   if (records.some((r) => r && r.found && !r.done && !r.notFixed)) return 'blocked';
