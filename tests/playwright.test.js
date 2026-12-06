@@ -158,3 +158,25 @@ for (const args of [[], ['--list']]) {
     assert.ok(!report.issues.some((i) => i.provider === 'github'), 'step #4 in a comment is not an issue');
   });
 }
+
+const LISTMODE = {
+  'fnskip › inner1': 'stale',
+  'fnskip › inner2': 'stale',
+  'static fixme with a body skip': 'untracked',
+  'skipped suite › s1': 'untracked',
+};
+
+test('list mode reports the same tests as a real run, each once', { timeout: 180_000 }, async (t) => {
+  const { env, readReport } = await setup(t);
+  env.PW_TEST_MATCH = 'listmode.pw.js';
+  const byMode = {};
+  for (const args of [[], ['--list']]) {
+    const { code, output } = await runPlaywright(env, args);
+    assert.equal(code, 0, output);
+    const report = readReport();
+    assert.equal(report.tests.length, 4, `${args.join(' ') || 'run'}: ${report.tests.map((x) => x.title).join(', ')}`);
+    assert.deepEqual(buckets(report), LISTMODE);
+    byMode[args.length ? 'list' : 'run'] = Object.fromEntries(report.tests.map((x) => [x.title, [x.line, x.refs]]));
+  }
+  assert.deepEqual(byMode.list, byMode.run, 'same lines and issues in both modes');
+});

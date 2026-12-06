@@ -124,9 +124,21 @@ What Playwright itself knows in list mode, tested on Playwright 1.65:
 So the reporter does not rely on Playwright alone. With `scanSources` (on by
 default) it also reads each test file with the same scanner as the CLI and
 adds the skips Playwright cannot see in list mode, marked `found by scan` and,
-when they have a condition, `conditional`. A conditional skip found this way
-is reported whether or not its condition would be true at run time; a real run
-reports only the ones that actually fired.
+when they have a condition, `conditional`. They are reported the way a real
+run reports them:
+
+- a skip in a test body is reported at that test;
+- a skip in a `describe` callback or a hook, with a fixture condition, is
+  reported once for every test in that `describe` (or in the file, when it is
+  at file level), not as one "every test" entry;
+- a test that already carries a static `skip`, `fixme` or `fail` marker never
+  runs its body, so a skip inside it is not counted a second time.
+
+What still differs: a conditional skip found this way is reported whether or
+not its condition would be true at run time, and for every project, while a
+real run reports only the ones that actually fired. The tests a `describe`
+covers are worked out from its lines in the file, which matches Playwright
+except for tests that a helper function defined elsewhere adds to it.
 
 In a real run every marker is visible, because the tests execute.
 
@@ -400,7 +412,7 @@ UNKNOWN and the summary says why.
   may confuse it.
 - **List mode and conditions.** A conditional skip that Playwright evaluates
   at run time is reported in list mode whatever its condition would be. It
-  is marked `conditional`.
+  is marked `conditional`. See [List mode](#list-mode) for the rest.
 - **Titles can mislead.** When nothing else names an issue, a key in the title
   is taken as the blocker. If your titles name the ticket a test covers, give
   the skip a reason or an annotation, which takes precedence.

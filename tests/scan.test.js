@@ -165,3 +165,15 @@ test('a bare #N in a comment is never an issue, even after a context word', () =
   const src = "// see #4, step #5, example/repo#6\ntest.skip(true, 'see #7');";
   assert.deepEqual(scanSource(src, 'x.spec.js', cfg)[0].rawRefs.map(refId), ['github:example/app#7', 'github:example/repo#6']);
 });
+
+test('a modifier outside any test records the lines it applies to', () => {
+  const src = [
+    "test.describe('outer', () => {",
+    "  test.skip(({ browserName }) => browserName === 'webkit', 'PROJ-1');",
+    "  test('a', async () => { test.skip(); });",
+    '});',
+    "test.beforeEach(async () => { test.skip(process.env.X, 'PROJ-2'); });",
+  ].join('\n');
+  const e = scanSource(src, 'x.spec.js', config);
+  assert.deepEqual(e.map((x) => [x.line, x.scope]), [[2, { from: 1, to: 4 }], [3, undefined], [5, { from: 1, to: 5 }]]);
+});
