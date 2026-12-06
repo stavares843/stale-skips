@@ -30,6 +30,11 @@ export interface PwSuite {
   allTests(): PwTest[];
 }
 
+/** The parts of a Playwright FullConfig this package reads. */
+export interface PwConfig {
+  shard?: { current: number; total: number } | null;
+}
+
 /** The provider an annotation type points bare keys at, if any. */
 function hintFor(type: string): 'jira' | 'linear' | undefined {
   return type === 'jira' || type === 'linear' ? type : undefined;

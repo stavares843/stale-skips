@@ -1,8 +1,7 @@
 import path = require('node:path');
-import type { FullConfig, FullResult, Reporter, Suite } from '@playwright/test/reporter';
 import { resolveOptions } from './options';
 import { collectFromSuite, relative, describeTest } from './collect';
-import type { PwSuite } from './collect';
+import type { PwConfig, PwSuite } from './collect';
 import { analyze as analyzeFn } from './analyze';
 import { extractRefs as extractRefsFn } from './keys';
 import { formatText as formatTextFn, formatMarkdown as formatMarkdownFn, formatJson as formatJsonFn } from './format';
@@ -18,11 +17,12 @@ const PLAYWRIGHT_OPTIONS = new Set(['configDir', 'onlyFailures', 'outputFile', '
 /**
  * Playwright reporter: at the end of the run, looks up the issue behind every
  * skip, fixme and fail marker. Also works with --list, where only static markers exist.
+ * Typed structurally, so the published types need no Playwright.
  */
-class StaleSkipsReporter implements Reporter {
+class StaleSkipsReporter {
   declare options: T.Options;
   declare config: T.Config;
-  declare playwrightConfig: FullConfig | undefined;
+  declare playwrightConfig: PwConfig | undefined;
   declare suite: PwSuite | undefined;
   /** The report of the last run, after onEnd. */
   declare report?: T.Report;
@@ -45,7 +45,7 @@ class StaleSkipsReporter implements Reporter {
     return false;
   }
 
-  onBegin(config: FullConfig, suite: Suite): void {
+  onBegin(config: PwConfig, suite: PwSuite): void {
     this.playwrightConfig = config;
     this.suite = suite;
   }
@@ -136,7 +136,7 @@ class StaleSkipsReporter implements Reporter {
     return out;
   }
 
-  async onEnd(_result?: FullResult): Promise<{ status?: FullResult['status'] } | undefined> {
+  async onEnd(_result?: { status?: string }): Promise<{ status?: 'failed' } | undefined> {
     if (!this.suite) return undefined;
     const mode = this.isListRun() ? 'list' : 'run';
     const shard = this.playwrightConfig && this.playwrightConfig.shard;

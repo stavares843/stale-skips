@@ -4,6 +4,7 @@ import path = require('node:path');
 import fs = require('node:fs');
 import { spawn } from 'node:child_process';
 import Reporter = require('stale-skips');
+import type { Reporter as PlaywrightReporter } from '@playwright/test/reporter';
 const pkg = require('../package.json');
 
 const ROOT = path.join(__dirname, '..');
@@ -57,4 +58,20 @@ test('every file the manifest points at exists', () => {
   for (const entry of Object.values(pkg.exports)) walk(entry);
   for (const t of targets) assert.ok(fs.existsSync(path.join(ROOT, t)), t);
   assert.equal(pkg.peerDependenciesMeta['@playwright/test'].optional, true);
+});
+
+test('the published types never import Playwright, an optional peer', () => {
+  const found: string[] = [];
+  const walk = (dir: string): void => {
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, d.name);
+      if (d.isDirectory()) walk(full);
+      else if (/\.d\.m?ts$/.test(d.name) && /@playwright\//.test(fs.readFileSync(full, 'utf8'))) found.push(path.relative(ROOT, full));
+    }
+  };
+  walk(path.join(ROOT, 'dist'));
+  assert.deepEqual(found, []);
+  // Still usable where Playwright expects a Reporter; checked by the compiler.
+  const asPlaywright: PlaywrightReporter = new Reporter({ cacheTtl: 0, outputDir: false });
+  assert.equal(typeof asPlaywright.onEnd, 'function');
 });
