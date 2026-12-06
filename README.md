@@ -320,8 +320,11 @@ Credentials come from the environment and nowhere else.
 
 **Routing a bare key.** `PROJ-123` could be Jira or Linear. A prefix listed in
 `linearTeams` goes to Linear and one in `jiraProjects` to Jira; an annotation
-of type `jira` or `linear` decides for its own keys; otherwise the key goes to
-Jira when `JIRA_BASE_URL` is set, else to Linear when `LINEAR_API_KEY` is set.
+of type `jira` or `linear` decides for its own keys, also when the same key
+appears elsewhere without one; otherwise the key goes to Jira when
+`JIRA_BASE_URL` is set, else to Linear when `LINEAR_API_KEY` is set. With
+`JIRA_BASE_URL` set but no Jira credentials, keys still go to Jira and the
+summary says which variables are missing, rather than being sent to Linear.
 
 ### Why credentials are never options
 

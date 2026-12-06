@@ -192,3 +192,28 @@ test('breaker: Linear RATELIMITED trips it, with HTTP 429 or 400', async (t) => 
     assert.ok([...results.values()].some((r) => r.error.kind === 'http' && /rate limited/.test(r.error.message)));
   }
 });
+
+test('routing: JIRA_BASE_URL without credentials still means Jira, reported as not configured', async () => {
+  const jiraHalf = createProviders({ JIRA_BASE_URL: 'https://example.atlassian.net', LINEAR_API_KEY: 'y', LINEAR_API_URL: 'http://127.0.0.1:9' });
+  const ref = routeRef({ key: 'PROJ-1' }, { providers: jiraHalf });
+  assert.equal(ref.provider, 'jira');
+  const results = await lookupAll([ref], { providers: jiraHalf });
+  assert.equal(results.get('jira:PROJ-1').error.kind, 'not_configured');
+  assert.match(results.get('jira:PROJ-1').error.message, /JIRA_EMAIL/);
+  assert.equal(routeRef({ key: 'PROJ-1' }, { providers: createProviders({}) }).provider, 'jira');
+});
+
+test('a provider hint survives deduplication by id', () => {
+  const { refsForTest } = require('../lib/collect');
+  const { scanSource } = require('../lib/scan');
+  const { resolveOptions } = require('../lib/options');
+  const config = resolveOptions({ cacheTtl: 0 }, {});
+  const refs = refsForTest({
+    markers: [{ type: 'skip', description: 'blocked by ENG-1' }],
+    annotations: [{ type: 'linear', description: 'ENG-1' }],
+    tags: [],
+  }, config);
+  assert.deepEqual(refs, [{ provider: undefined, key: 'ENG-1', hint: 'linear' }]);
+  const src = "test('a', { annotation: { type: 'linear', description: 'ENG-2' } }, async () => {\n  test.skip(true, 'ENG-2');\n});";
+  assert.deepEqual(scanSource(src, 'x.spec.js', config)[0].rawRefs, [{ provider: undefined, key: 'ENG-2', hint: 'linear' }]);
+});
