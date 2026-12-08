@@ -1,5 +1,7 @@
 # stale-skips
 
+[![npm](https://img.shields.io/npm/v/stale-skips)](https://www.npmjs.com/package/stale-skips)
+
 Find skipped tests whose reason has gone away.
 
 ![Terminal animation of stale-skips running](https://raw.githubusercontent.com/stavares843/stale-skips/main/docs/stale-skips.gif)
