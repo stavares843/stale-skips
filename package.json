@@ -1,6 +1,6 @@
 {
   "name": "stale-skips",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Find skipped and fixme tests whose blocking Jira, Linear or GitHub issue is already resolved. A Playwright reporter and a static scanner for Jest, Vitest, Mocha and Cypress.",
   "main": "dist/lib/index.js",
   "types": "dist/lib/index.d.ts",
