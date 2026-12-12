@@ -505,6 +505,13 @@ tracker: they use local mock servers.
 `src/lib/mask.ts` and its table of cases in `tests/mask-table.test.ts` are
 shared with playwright-jira-comments. Change both packages together.
 
+## Related tools
+
+- [playwright-jira-comments](https://github.com/stavares843/playwright-jira-comments): post Playwright results as one Jira comment per issue
+- [layout-guards](https://github.com/stavares843/layout-guards): catch broken mobile and responsive layouts
+- [inbox-otp](https://github.com/stavares843/inbox-otp): wait for the sign-in email and pull out the code or link
+- [playwright-cross-tab](https://github.com/stavares843/playwright-cross-tab): act in one tab, check the other tabs update
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
