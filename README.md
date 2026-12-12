@@ -2,7 +2,9 @@
 
 [![npm](https://img.shields.io/npm/v/stale-skips)](https://www.npmjs.com/package/stale-skips)
 
-Find skipped tests whose reason has gone away.
+Find skipped tests (`test.skip`, `it.skip`, `fixme`) in Playwright, Jest,
+Vitest, Mocha or Cypress whose blocking Jira, Linear or GitHub issue is
+already resolved.
 
 ![Terminal animation of stale-skips running](https://raw.githubusercontent.com/stavares843/stale-skips/main/docs/stale-skips.gif)
 
